@@ -3,6 +3,7 @@ import re
 import html
 import json
 import hashlib
+import difflib
 import requests
 import feedparser
 
@@ -14,12 +15,15 @@ RSS_FEEDS = [
     {"source": "Expressen Hockey", "url": "https://feeds.expressen.se/sport/hockey/"},
 ]
 
-# Måste finnas i själva RUBRIKEN för att räknas som övergång/kontrakt/rykte
+# Mönster i rubriken som indikerar övergång, rykte, lån eller kontrakt
 STRICT_TITLE_KEYWORDS = [
     "klar för", "värvar", "rykte", "ryktas", "lämnar", "bryter",
     "skilda vägar", "lånas ut", "lånar", "förlänger", "nytt kontrakt",
-    "bekräftat", "officiellt", "avslöjar", "uppges", "presenterar",
-    "skriver på", "dumpas", "sparkas", "ny klubb", "nyback", "nyförvärv"
+    "bekräftat", "bekräftar", "officiellt", "avslöjar", "uppges",
+    "presenterar", "presenteras", "skriver på", "skrivit på",
+    "dumpas", "sparkas", "ny klubb", "nyförvärv", "välkommen till",
+    "stannar i", "tackar för sig", "ny back", "ny center", "ny forward",
+    "ny målvakt", "ansluter till", "flyttar till", "återvänder till"
 ]
 
 SHL_TEAMS = [
@@ -32,23 +36,36 @@ HA_TEAMS = [
     "Västerås", "Nybro", "Kalmar", "Almtuna", "Östersund", "Tingsryd", "Vimmerby"
 ]
 
-# Blockerar matchreferat, landslag, tränarbyten och eftersnack
+# Blockerar matchreferat, landslag, tränarbyten, krönikor och tillbakablickar
 IGNORE_KEYWORDS = [
     "nhl", "ahl", "tre kronor", "jvm", "damkronorna", "sdhl",
-    "huvudtränare", "tränare", "assisterande", "sportchef", "vd",
+    "huvudtränare", "tränare", "assisterande", "sportchef", "klubbchef",
     "sänkte", "besegrade", "vann mot", "förlorade", "uttagning",
-    "inför matchen", "krönika", "betyg", "avstängd", "anmäls"
+    "inför matchen", "krönika", "betyg", "avstängd", "anmäls",
+    "därför lämnade", "därför skrev", "ångrar", "podden", "studio"
 ]
 
-def load_seen():
+def load_state():
+    """Laddar både sedda URL:er och nyliga rubriker för dubblettskydd."""
     if os.path.exists(SEEN_FILE):
         with open(SEEN_FILE, "r", encoding="utf-8") as f:
-            return set(json.load(f))
-    return set()
+            data = json.load(f)
+            # Hantera migrering om filen fortfarande bara är en gammal lista
+            if isinstance(data, list):
+                return {"urls": set(data), "recent": []}
+            return {
+                "urls": set(data.get("urls", [])),
+                "recent": data.get("recent", [])
+            }
+    return {"urls": set(), "recent": []}
 
-def save_seen(seen_set):
+def save_state(state):
+    payload = {
+        "urls": list(state["urls"])[-500:],
+        "recent": state["recent"][-40:]  # Sparar de 40 senaste postade händelserna
+    }
     with open(SEEN_FILE, "w", encoding="utf-8") as f:
-        json.dump(list(seen_set)[-500:], f, indent=2)
+        json.dump(payload, f, indent=2, ensure_ascii=False)
 
 def detect_league_and_team(text):
     text_lower = text.lower()
@@ -68,15 +85,29 @@ def is_madhawk_article(entry, full_text):
 
 def classify_news(title, is_madhawk):
     t = title.lower()
-    if is_madhawk:
-        return "🦅 MRMADHAWK AVSLÖJAR", "Avslöjande (Expressen)", 10181046  # Lila
     if any(w in t for w in ["rykte", "ryktas", "avslöjar", "uppges"]):
-        return "🚨 RYKTE", "Rykte / Avslöjande", 15158332  # Röd
-    if any(w in t for w in ["lämnar", "bryter", "skilda vägar", "dumpas", "sparkas"]):
-        return "👋 LÄMNAR", "Lämnar klubben", 15105570      # Orange
+        if is_madhawk:
+            return "MRMADHAWK", "🦅 MRMADHAWK AVSLÖJAR", "Rykte / Avslöjande", 10181046  # Lila
+        return "RYKTE", "🚨 RYKTE", "Rykte / Avslöjande", 15158332  # Röd
+    if any(w in t for w in ["lämnar", "bryter", "skilda vägar", "dumpas", "sparkas", "tackar för sig"]):
+        return "LAMNAR", "👋 LÄMNAR", "Lämnar klubben", 15105570      # Orange
     if any(w in t for w in ["lånas ut", "lånar"]):
-        return "🔄 LÅN", "Utlåning", 15844367               # Guld/Gul
-    return "✅ KLART", "Officiellt / Kontrakt", 3066993     # Grön
+        return "LAN", "🔄 LÅN", "Utlåning", 15844367               # Guld/Gul
+    return "KLART", "✅ KLART", "Officiellt / Kontrakt", 3066993     # Grön
+
+def is_duplicate_story(title, category, recent_items):
+    """Hindrar att Expressen och Hockeysverige postar exakt samma sak två gånger,
+    MEN tillåter ny post om status ändrats (t.ex. från RYKTE till KLART)."""
+    clean_new = re.sub(r"[^a-zåäö0-9 ]", "", title.lower())
+    for item in recent_items:
+        if item["category"] != category:
+            # Om det var ett rykte igår och är KLART idag -> INTE en dubblett!
+            continue
+        clean_old = re.sub(r"[^a-zåäö0-9 ]", "", item["title"].lower())
+        similarity = difflib.SequenceMatcher(None, clean_new, clean_old).ratio()
+        if similarity > 0.68:
+            return True
+    return False
 
 def get_image_url(entry):
     if "media_content" in entry and entry.media_content:
@@ -85,7 +116,7 @@ def get_image_url(entry):
         return entry.enclosures[0].get("href")
     return None
 
-def send_discord_embed(source, title, link, summary, image_url, is_madhawk):
+def send_discord_embed(source, title, link, summary, image_url, badge, status_label, color):
     if not WEBHOOK_URL:
         print("Varning: DISCORD_WEBHOOK_URL saknas!")
         return
@@ -93,9 +124,7 @@ def send_discord_embed(source, title, link, summary, image_url, is_madhawk):
     full_text = f"{title} {summary}"
     league, team_str = detect_league_and_team(full_text)
     league_display = league if league else "SHL / HockeyAllsvenskan"
-    badge, status_label, color = classify_news(title, is_madhawk)
 
-    # Rensa HTML-taggar och HTML-entiteter som &nbsp;
     clean_summary = html.unescape(re.sub(r"<[^>]+>", " ", summary))
     clean_summary = re.sub(r"\s+", " ", clean_summary).strip()
     if len(clean_summary) > 220:
@@ -123,16 +152,16 @@ def send_discord_embed(source, title, link, summary, image_url, is_madhawk):
     response.raise_for_status()
 
 def check_feeds():
-    seen = load_seen()
-    first_run = len(seen) == 0
-    new_items_found = False
+    state = load_state()
+    first_run = len(state["urls"]) == 0
+    state_changed = False
 
     for feed_info in RSS_FEEDS:
         source = feed_info["source"]
         feed = feedparser.parse(feed_info["url"])
 
         for entry in reversed(feed.entries[:30]):
-            title = html.unescape(entry.get("title", ""))
+            title = html.unescape(entry.get("title", "")).strip()
             link = entry.get("link", "")
             summary = entry.get("summary", "")
             full_text = f"{title} {summary}"
@@ -149,22 +178,31 @@ def check_feeds():
             if not ((has_transfer and league) or (madhawk and has_transfer)):
                 continue
 
-            item_id = hashlib.md5(link.encode("utf-8")).hexdigest()
+            url_id = hashlib.md5(link.encode("utf-8")).hexdigest()
+            if url_id in state["urls"]:
+                continue
 
-            if item_id not in seen:
-                seen.add(item_id)
-                new_items_found = True
+            state["urls"].add(url_id)
+            state_changed = True
 
-                if not first_run:
-                    print(f"Skickar: {title}")
-                    img = get_image_url(entry)
-                    send_discord_embed(source, title, link, summary, img, madhawk)
+            category, badge, status_label, color = classify_news(title, madhawk)
+
+            if not first_run:
+                if is_duplicate_story(title, category, state["recent"]):
+                    print(f"Hoppar över dubblett: {title}")
+                    continue
+
+                print(f"Skickar: [{category}] {title}")
+                img = get_image_url(entry)
+                send_discord_embed(source, title, link, summary, img, badge, status_label, color)
+
+            state["recent"].append({"title": title, "category": category})
 
     if first_run:
         print("Första körningen klar! Nuvarande artiklar sparade som baslinje.")
 
-    if new_items_found:
-        save_seen(seen)
+    if state_changed:
+        save_state(state)
 
 if __name__ == "__main__":
     check_feeds()
