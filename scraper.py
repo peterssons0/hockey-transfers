@@ -47,7 +47,7 @@ TEAM_ROLES = {
     "Östersund": "1105938981650178108",
     "Oskarshamn": "1023992604104343723",
     "Vimmerby": "1355122435187413133",
-    "Visby/Roma": "1500425052737503322"
+    "Visby/Roma": "1500425052737503322",
 }
 
 STRICT_TITLE_KEYWORDS = [
@@ -55,29 +55,37 @@ STRICT_TITLE_KEYWORDS = [
     "skilda vägar", "lånas ut", "lånar", "förlänger", "nytt kontrakt",
     "bekräftat", "bekräftar", "officiellt", "avslöjar", "uppges",
     "presenterar", "presenteras", "skriver på", "skrivit på",
-    "dumpas", "sparkas", "ny klubb", "nyförvärv", "välkommen till",
-    "stannar i", "tackar för sig", "ny back", "ny center", "ny forward",
-    "ny målvakt", "ansluter till", "flyttar till", "återvänder till"
+    "dumpas", "sparkas", "sparkad", "sparkats", "entledigas", "entledigad",
+    "ny klubb", "nyförvärv", "välkommen till", "stannar i", "tackar för sig",
+    "ny back", "ny center", "ny forward", "ny målvakt",
+    "ny tränare", "ny huvudtränare", "ny assisterande", "tränarbyte",
+    "ansluter till", "flyttar till", "återvänder till",
+]
+
+COACH_KEYWORDS = [
+    "huvudtränare", "assisterande tränare", "assisterande", "tränare",
+    "tränarbyte", "entledigas", "entledigad", "sparkad", "sparkats",
+    "ledarstaben", "sportchef",
 ]
 
 SHL_TEAMS = [
     "Skellefteå", "Luleå", "Frölunda", "Färjestad", "Brynäs", "Björklöven",
-    "HV71", "Linköping", "Malmö", "Rögle", "Timrå", "Växjö", "Örebro", "Djurgården"
+    "HV71", "Linköping", "Malmö", "Rögle", "Timrå", "Växjö", "Örebro", "Djurgården",
 ]
 
 HA_TEAMS = [
     "Leksand", "MoDo", "AIK", "Södertälje", "Karlskoga", "Mora",
     "Västerås", "Nybro", "Kalmar", "Almtuna", "Östersund", "Oskarshamn",
-    "Vimmerby", "Visby/Roma"
+    "Vimmerby", "Visby/Roma",
 ]
 
 IGNORE_KEYWORDS = [
     "nhl", "ahl", "tre kronor", "jvm", "damkronorna", "sdhl",
-    "huvudtränare", "tränare", "assisterande", "sportchef", "klubbchef",
     "sänkte", "besegrade", "vann mot", "förlorade", "uttagning",
     "inför matchen", "krönika", "betyg", "avstängd", "anmäls",
-    "därför lämnade", "därför skrev", "ångrar", "podden", "studio"
+    "därför lämnade", "därför skrev", "ångrar", "podden", "studio",
 ]
+
 
 def load_state():
     if os.path.exists(SEEN_FILE):
@@ -87,17 +95,19 @@ def load_state():
                 return {"urls": set(data), "recent": []}
             return {
                 "urls": set(data.get("urls", [])),
-                "recent": data.get("recent", [])
+                "recent": data.get("recent", []),
             }
     return {"urls": set(), "recent": []}
+
 
 def save_state(state):
     payload = {
         "urls": list(state["urls"])[-500:],
-        "recent": state["recent"][-40:]
+        "recent": state["recent"][-40:],
     }
     with open(SEEN_FILE, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2, ensure_ascii=False)
+
 
 def detect_league_and_team(text):
     text_lower = text.lower()
@@ -110,22 +120,32 @@ def detect_league_and_team(text):
         return "HockeyAllsvenskan", team_str, matched_teams
     return None, team_str, matched_teams
 
+
 def is_madhawk_article(entry, full_text):
     author = entry.get("author", "").lower()
     t = full_text.lower()
     return any(x in author or x in t for x in ["johan svensson", "madhawk"])
 
-def classify_news(title, is_madhawk):
+
+def is_coach_story(title, summary):
+    combined = f"{title} {summary}".lower()
+    return any(w in combined for w in COACH_KEYWORDS)
+
+
+def classify_news(title, summary, is_madhawk):
     t = title.lower()
     if any(w in t for w in ["rykte", "ryktas", "avslöjar", "uppges"]):
         if is_madhawk:
             return "MRMADHAWK", "🦅 MRMADHAWK AVSLÖJAR", "Rykte / Avslöjande", 10181046
         return "RYKTE", "🚨 RYKTE", "Rykte / Avslöjande", 15158332
-    if any(w in t for w in ["lämnar", "bryter", "skilda vägar", "dumpas", "sparkas", "tackar för sig"]):
+    if is_coach_story(title, summary):
+        return "TRANARE", "🧑‍🏫 TRÄNARE", "Tränare / Ledarstab", 12745742
+    if any(w in t for w in ["lämnar", "bryter", "skilda vägar", "dumpas", "sparkas", "sparkad", "sparkats", "entledigas", "entledigad", "tackar för sig"]):
         return "LAMNAR", "👋 LÄMNAR", "Lämnar klubben", 15105570
     if any(w in t for w in ["lånas ut", "lånar"]):
         return "LAN", "🔄 LÅN", "Utlåning", 15844367
     return "KLART", "✅ KLART", "Officiellt / Kontrakt", 3066993
+
 
 def is_duplicate_story(title, category, recent_items):
     clean_new = re.sub(r"[^a-zåäö0-9 ]", "", title.lower())
@@ -138,12 +158,14 @@ def is_duplicate_story(title, category, recent_items):
             return True
     return False
 
+
 def get_image_url(entry):
     if "media_content" in entry and entry.media_content:
         return entry.media_content[0].get("url")
     if "enclosures" in entry and entry.enclosures:
         return entry.enclosures[0].get("href")
     return None
+
 
 def send_discord_embed(source, title, link, summary, image_url, badge, status_label, color):
     if not WEBHOOK_URL:
@@ -171,7 +193,7 @@ def send_discord_embed(source, title, link, summary, image_url, badge, status_la
             {"name": "Klubb", "value": team_str, "inline": True},
             {"name": "Typ", "value": status_label, "inline": True},
         ],
-        "footer": {"text": f"Källa: {source}"}
+        "footer": {"text": f"Källa: {source}"},
     }
 
     if clean_summary:
@@ -186,6 +208,7 @@ def send_discord_embed(source, title, link, summary, image_url, badge, status_la
 
     response = requests.post(WEBHOOK_URL, json=payload, timeout=15)
     response.raise_for_status()
+
 
 def check_feeds():
     state = load_state()
@@ -221,7 +244,7 @@ def check_feeds():
             state["urls"].add(url_id)
             state_changed = True
 
-            category, badge, status_label, color = classify_news(title, madhawk)
+            category, badge, status_label, color = classify_news(title, summary, madhawk)
 
             if not first_run:
                 if is_duplicate_story(title, category, state["recent"]):
@@ -239,6 +262,7 @@ def check_feeds():
 
     if state_changed:
         save_state(state)
+
 
 if __name__ == "__main__":
     check_feeds()
