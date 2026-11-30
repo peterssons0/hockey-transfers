@@ -1,2 +1,2 @@
-curl_cffi
-beautifulsoup4
+requests
+feedparser
