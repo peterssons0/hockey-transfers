@@ -50,22 +50,20 @@ TEAM_ROLES = {
     "Visby/Roma": "1500425052737503322",
 }
 
-STRICT_TITLE_KEYWORDS = [
+MOVE_KEYWORDS = [
     "klar för", "värvar", "rykte", "ryktas", "lämnar", "bryter",
     "skilda vägar", "lånas ut", "lånar", "förlänger", "nytt kontrakt",
     "bekräftat", "bekräftar", "officiellt", "avslöjar", "uppges",
     "presenterar", "presenteras", "skriver på", "skrivit på",
-    "dumpas", "sparkas", "sparkad", "sparkats", "entledigas", "entledigad",
+    "dumpas", "sparkas", "sparkad", "entledigas", "entledigad",
     "ny klubb", "nyförvärv", "välkommen till", "stannar i", "tackar för sig",
     "ny back", "ny center", "ny forward", "ny målvakt",
-    "ny tränare", "ny huvudtränare", "ny assisterande", "tränarbyte",
     "ansluter till", "flyttar till", "återvänder till",
 ]
 
-COACH_KEYWORDS = [
-    "huvudtränare", "assisterande tränare", "assisterande", "tränare",
-    "tränarbyte", "entledigas", "entledigad", "sparkad", "sparkats",
-    "ledarstaben", "sportchef",
+COACH_ROLES = [
+    "huvudtränare", "assisterande tränare", "tränarstaben", "ledarstaben",
+    "ny tränare", "ny huvudtränare", "tränarbyte",
 ]
 
 SHL_TEAMS = [
@@ -127,9 +125,14 @@ def is_madhawk_article(entry, full_text):
     return any(x in author or x in t for x in ["johan svensson", "madhawk"])
 
 
-def is_coach_story(title, summary):
-    combined = f"{title} {summary}".lower()
-    return any(w in combined for w in COACH_KEYWORDS)
+def is_coach_move(title, summary):
+    title_l = title.lower()
+    full_l = f"{title} {summary}".lower()
+    has_role = any(r in full_l for r in COACH_ROLES)
+    has_action = any(a in title_l for a in MOVE_KEYWORDS) or any(
+        a in full_l for a in ["klar för", "ny huvudtränare", "ny tränare", "entledigad", "entledigas", "sparkad", "sparkas", "tränarbyte"]
+    )
+    return has_role and has_action
 
 
 def classify_news(title, summary, is_madhawk):
@@ -138,9 +141,9 @@ def classify_news(title, summary, is_madhawk):
         if is_madhawk:
             return "MRMADHAWK", "🦅 MRMADHAWK AVSLÖJAR", "Rykte / Avslöjande", 10181046
         return "RYKTE", "🚨 RYKTE", "Rykte / Avslöjande", 15158332
-    if is_coach_story(title, summary):
-        return "TRANARE", "🧑‍🏫 TRÄNARE", "Tränare / Ledarstab", 12745742
-    if any(w in t for w in ["lämnar", "bryter", "skilda vägar", "dumpas", "sparkas", "sparkad", "sparkats", "entledigas", "entledigad", "tackar för sig"]):
+    if is_coach_move(title, summary):
+        return "TRANARE", "🧑‍🏫 TRÄNARE", "Tränarbyte / Avtal", 12745742
+    if any(w in t for w in ["lämnar", "bryter", "skilda vägar", "dumpas", "sparkas", "sparkad", "entledigas", "entledigad", "tackar för sig"]):
         return "LAMNAR", "👋 LÄMNAR", "Lämnar klubben", 15105570
     if any(w in t for w in ["lånas ut", "lånar"]):
         return "LAN", "🔄 LÅN", "Utlåning", 15844367
@@ -154,7 +157,7 @@ def is_duplicate_story(title, category, recent_items):
             continue
         clean_old = re.sub(r"[^a-zåäö0-9 ]", "", item["title"].lower())
         similarity = difflib.SequenceMatcher(None, clean_new, clean_old).ratio()
-        if similarity > 0.68:
+        if similarity > 0.72:
             return True
     return False
 
@@ -165,6 +168,15 @@ def get_image_url(entry):
     if "enclosures" in entry and entry.enclosures:
         return entry.enclosures[0].get("href")
     return None
+
+
+def clean_summary_text(summary):
+    txt = html.unescape(re.sub(r"<[^>]+>", " ", summary or ""))
+    txt = re.sub(r"\s*The post\s+.*?\s+appeared first on\s+.*$", "", txt, flags=re.I)
+    txt = re.sub(r"\s+", " ", txt).strip()
+    if len(txt) > 180:
+        txt = txt[:177] + "..."
+    return txt
 
 
 def send_discord_embed(source, title, link, summary, image_url, badge, status_label, color):
@@ -179,10 +191,7 @@ def send_discord_embed(source, title, link, summary, image_url, badge, status_la
     pings = [f"<@&{TEAM_ROLES[t]}>" for t in matched_teams if TEAM_ROLES.get(t)]
     content_str = " ".join(pings)
 
-    clean_summary = html.unescape(re.sub(r"<[^>]+>", " ", summary))
-    clean_summary = re.sub(r"\s+", " ", clean_summary).strip()
-    if len(clean_summary) > 220:
-        clean_summary = clean_summary[:217] + "..."
+    desc = clean_summary_text(summary)
 
     embed = {
         "author": {"name": f"{badge} • {league_display}"},
@@ -196,8 +205,8 @@ def send_discord_embed(source, title, link, summary, image_url, badge, status_la
         "footer": {"text": f"Källa: {source}"},
     }
 
-    if clean_summary:
-        embed["description"] = clean_summary
+    if desc:
+        embed["description"] = desc
 
     if image_url:
         embed["thumbnail"] = {"url": image_url}
@@ -230,39 +239,8 @@ def check_feeds():
             if any(ig in text_lower for ig in IGNORE_KEYWORDS):
                 continue
 
-            has_transfer = any(kw in title_lower for kw in STRICT_TITLE_KEYWORDS)
             league, _, _ = detect_league_and_team(full_text)
-            madhawk = is_madhawk_article(entry, full_text)
-
-            if not ((has_transfer and league) or (madhawk and has_transfer)):
-                continue
-
-            url_id = hashlib.md5(link.encode("utf-8")).hexdigest()
-            if url_id in state["urls"]:
-                continue
-
-            state["urls"].add(url_id)
-            state_changed = True
-
-            category, badge, status_label, color = classify_news(title, summary, madhawk)
-
-            if not first_run:
-                if is_duplicate_story(title, category, state["recent"]):
-                    print(f"Hoppar över dubblett: {title}")
-                    continue
-
-                print(f"Skickar: [{category}] {title}")
-                img = get_image_url(entry)
-                send_discord_embed(source, title, link, summary, img, badge, status_label, color)
-
-            state["recent"].append({"title": title, "category": category})
-
-    if first_run:
-        print("Första körningen klar! Nuvarande artiklar sparade som baslinje.")
-
-    if state_changed:
-        save_state(state)
-
-
-if __name__ == "__main__":
-    check_feeds()
+            has_player_move = any(kw in title_lower for kw in MOVE_KEYWORDS)
+            has_coach_move = is_coach_move(title, summary)
+            is_valid_item = has_player_move or has_coach_move
+            madhawk = is_madhawk_article(
