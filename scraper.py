@@ -1,21 +1,33 @@
 import os
 import json
 import hashlib
-from curl_cffi import requests
-from bs4 import BeautifulSoup
+import requests
+import feedparser
 
 WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL")
 SEEN_FILE = "seen_transfers.json"
 
-URLS = [
-    {"league": "SHL", "url": "https://www.eliteprospects.com/transfers?league=shl"},
-    {"league": "HockeyAllsvenskan", "url": "https://www.eliteprospects.com/transfers?league=hockeyallsvenskan"}
+RSS_FEEDS = [
+    {"source": "Hockeysverige", "url": "https://hockeysverige.se/feed/"},
+    {"source": "Expressen Hockey", "url": "https://feeds.expressen.se/sport/hockey/"},
 ]
 
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-    "Accept-Language": "sv-SE,sv;q=0.9,en-US;q=0.8,en;q=0.7"
-}
+# Nyckelord för att fånga upp transfers, rykten och kontraktsnyheter
+TRANSFER_KEYWORDS = [
+    "klar för", "värvar", "rykte", "ryktas", "lämnar", "bryter",
+    "lånas ut", "lånar", "förlänger", "nytt kontrakt", "silly",
+    "bekräftat", "officiellt", "avslöjar", "uppges", "närmar sig",
+    "presenterar", "skriver på", "dumpas", "sparkas"
+]
+
+# Filtrera på SHL och HockeyAllsvenskan (inklusive lagnamn)
+LEAGUE_KEYWORDS = [
+    "shl", "hockeyallsvenskan", "allsvenskan",
+    "skellefteå", "luleå", "frölunda", "färjestad", "brynäs", "leksand",
+    "hv71", "linköping", "malmö", "rögle", "timrå", "växjö", "örebro", "modo",
+    "djurgården", "björklöven", "aik", "södertälje", "karlskoga", "mora",
+    "västerås", "nybro", "kalmar", "almtuna", "östersund", "tingsryd", "vimmerby"
+]
 
 def load_seen():
     if os.path.exists(SEEN_FILE):
@@ -24,99 +36,73 @@ def load_seen():
     return set()
 
 def save_seen(seen_set):
-    # Sparar de 500 senaste för att hålla filen liten och snabb
     with open(SEEN_FILE, "w", encoding="utf-8") as f:
         json.dump(list(seen_set)[-500:], f, indent=2)
 
-def send_discord_embed(league, status, player, player_url, from_team, to_team, date_str):
+def send_discord_embed(source, title, link, summary, is_rumour):
     if not WEBHOOK_URL:
         print("Varning: DISCORD_WEBHOOK_URL saknas!")
         return
 
-    status_lower = status.lower()
-    if "rumour" in status_lower:
-        color = 15158332  # Röd
-        badge = "🚨 RYKTE"
-    elif "loan" in status_lower:
-        color = 15844367  # Guld/Gul
-        badge = "🔄 LÅN"
-    elif "extension" in status_lower:
-        color = 3447003   # Blå
-        badge = "✍️ FÖRLÄNGNING"
-    else:
-        color = 3066993   # Grön
-        badge = "✅ KLART"
+    color = 15158332 if is_rumour else 3066993  # Röd för rykte, Grön för övrigt
+    badge = "🚨 RYKTE / AVSLÖJANDE" if is_rumour else "🏒 SILLY SEASON"
+
+    # Korta ner sammanfattningen om den är lång och rensa bort eventuell HTML
+    clean_summary = summary.split("<")[0].strip()
+    if len(clean_summary) > 250:
+        clean_summary = clean_summary[:247] + "..."
 
     embed = {
-        "title": f"{badge} ({league}): {player}",
-        "url": player_url if player_url else "https://www.eliteprospects.com",
+        "title": f"{badge}: {title}",
+        "url": link,
+        "description": clean_summary,
         "color": color,
-        "fields": [
-            {"name": "Från", "value": from_team or "Okänt", "inline": True},
-            {"name": "Till", "value": to_team or "Okänt", "inline": True},
-            {"name": "Status", "value": status, "inline": True}
-        ],
-        "footer": {"text": f"EliteProspects • Datum: {date_str}"}
+        "footer": {"text": f"Källa: {source}"}
     }
 
-    response = requests.post(WEBHOOK_URL, json={"embeds": [embed]})
+    response = requests.post(WEBHOOK_URL, json={"embeds": [embed]}, timeout=15)
     response.raise_for_status()
 
-def scrape_transfers():
+def check_feeds():
     seen = load_seen()
     first_run = len(seen) == 0
     new_items_found = False
 
-    for source in URLS:
-        league = source["league"]
-        resp = requests.get(source["url"], impersonate="chrome", timeout=15)
-        resp.raise_for_status()
-        soup = BeautifulSoup(resp.text, "html.parser")
+    for feed_info in RSS_FEEDS:
+        source = feed_info["source"]
+        feed = feedparser.parse(feed_info["url"])
 
-        table = soup.find("table")
-        if not table:
-            print(f"Hittade ingen tabell för {league} (sidan kan ha ändrat struktur eller blockerat anropet).")
-            continue
+        for entry in reversed(feed.entries[:30]):
+            title = entry.get("title", "")
+            link = entry.get("link", "")
+            summary = entry.get("summary", "")
 
-        rows = table.find_all("tr")[1:]  # Hoppa över rubrikraden
-        # Loopa baklänges så att äldst av de nya postas först
-        for row in reversed(rows[:25]):
-            cols = row.find_all("td")
-            if len(cols) < 5:
+            full_text = f"{title} {summary}".lower()
+
+            # Kontrollera att artikeln handlar om både transfer/rykte OCH SHL/HA
+            has_transfer = any(kw in full_text for kw in TRANSFER_KEYWORDS)
+            has_league = any(kw in full_text for kw in LEAGUE_KEYWORDS)
+
+            if not (has_transfer and has_league):
                 continue
 
-            # Plocka ut text ur kolumnerna (Datum, Status, Spelare, Från, Till)
-            texts = [c.get_text(" ", strip=True) for c in cols]
-            date_str = texts[0]
-            status = texts[1]
-            player = texts[2]
-            from_team = texts[3]
-            to_team = texts[4]
-
-            # Hämta länk till spelarens profil om den finns
-            player_link_tag = cols[2].find("a")
-            player_url = ""
-            if player_link_tag and player_link_tag.get("href"):
-                href = player_link_tag["href"]
-                player_url = href if href.startswith("http") else f"https://www.eliteprospects.com{href}"
-
-            # Skapa ett unikt fingeravtryck för just denna övergång
-            raw_id = f"{league}|{status}|{player}|{from_team}|{to_team}"
-            item_id = hashlib.md5(raw_id.encode("utf-8")).hexdigest()
+            item_id = hashlib.md5(link.encode("utf-8")).hexdigest()
 
             if item_id not in seen:
                 seen.add(item_id)
                 new_items_found = True
-                # Vid allra första körningen sparar vi bara historiken utan att spamma 50 gamla transfers
+
+                is_rumour = any(w in full_text for w in ["rykte", "ryktas", "avslöjar", "uppges", "närmar sig", "silly"])
+
                 if not first_run:
-                    print(f"Skickar: {status} - {player} ({from_team} -> {to_team})")
-                    send_discord_embed(league, status, player, player_url, from_team, to_team, date_str)
+                    print(f"Skickar: {title}")
+                    send_discord_embed(source, title, link, summary, is_rumour)
 
     if first_run:
-        print("Första körningen klar! Nuvarande transfers har sparats som baslinje utan att spamma Discord.")
+        print("Första körningen klar! Nuvarande artiklar sparade som baslinje.")
 
     if new_items_found:
         save_seen(seen)
 
 if __name__ == "__main__":
-    scrape_transfers()
+    check_feeds()
