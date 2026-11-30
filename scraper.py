@@ -15,7 +15,41 @@ RSS_FEEDS = [
     {"source": "Expressen Hockey", "url": "https://feeds.expressen.se/sport/hockey/"},
 ]
 
-# Mönster i rubriken som indikerar övergång, rykte, lån eller kontrakt
+# Klistra in dina kopierade Roll-ID:n från Discord innanför citattecknen
+# Lämna tomt ("") för lag du inte vill pinga
+TEAM_ROLES = {
+    # SHL (2026/2027)
+    "Skellefteå": "544910143582896138",
+    "Luleå": "1023991697748795524",
+    "Frölunda": "1023992327011836055",
+    "Färjestad": "1023991414947844116",
+    "Brynäs": "1105939706157473813",
+    "Björklöven": "1105937612532887645",
+    "HV71": "1023992691450720316",
+    "Linköping": "1023992687923318854",
+    "Malmö": "1023992048027697243",
+    "Rögle": "1023992292362698825",
+    "Timrå": "1023992474458411100",
+    "Växjö": "1023992524815224902",
+    "Örebro": "1023992153367646208",
+    "Djurgården": "1105937725057663047",
+    # HockeyAllsvenskan (2026/2027)
+    "Leksand": "1023992649495085166",
+    "MoDo": "1103023211257536542",
+    "AIK": "1105936943910502470",
+    "Södertälje": "1105938139144540240",
+    "Karlskoga": "1105937967027068980",
+    "Mora": "1105938135197687829",
+    "Västerås": "1105938877576921159",
+    "Nybro": "1105938992639262760",
+    "Kalmar": "1130975845280923729",
+    "Almtuna": "1105937501010526291",
+    "Östersund": "1105938981650178108",
+    "Oskarshamn": "1023992604104343723",
+    "Vimmerby": "1355122435187413133",
+    "Visby/Roma": "1500425052737503322"
+}
+
 STRICT_TITLE_KEYWORDS = [
     "klar för", "värvar", "rykte", "ryktas", "lämnar", "bryter",
     "skilda vägar", "lånas ut", "lånar", "förlänger", "nytt kontrakt",
@@ -37,7 +71,6 @@ HA_TEAMS = [
     "Vimmerby", "Visby/Roma"
 ]
 
-# Blockerar matchreferat, landslag, tränarbyten, krönikor och tillbakablickar
 IGNORE_KEYWORDS = [
     "nhl", "ahl", "tre kronor", "jvm", "damkronorna", "sdhl",
     "huvudtränare", "tränare", "assisterande", "sportchef", "klubbchef",
@@ -47,11 +80,9 @@ IGNORE_KEYWORDS = [
 ]
 
 def load_state():
-    """Laddar både sedda URL:er och nyliga rubriker för dubblettskydd."""
     if os.path.exists(SEEN_FILE):
         with open(SEEN_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-            # Hantera migrering om filen fortfarande bara är en gammal lista
             if isinstance(data, list):
                 return {"urls": set(data), "recent": []}
             return {
@@ -63,7 +94,7 @@ def load_state():
 def save_state(state):
     payload = {
         "urls": list(state["urls"])[-500:],
-        "recent": state["recent"][-40:]  # Sparar de 40 senaste postade händelserna
+        "recent": state["recent"][-40:]
     }
     with open(SEEN_FILE, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2, ensure_ascii=False)
@@ -74,10 +105,10 @@ def detect_league_and_team(text):
     team_str = ", ".join(matched_teams) if matched_teams else "Ej specificerat"
 
     if any(t.lower() in text_lower for t in SHL_TEAMS) or "shl" in text_lower:
-        return "SHL", team_str
+        return "SHL", team_str, matched_teams
     if any(t.lower() in text_lower for t in HA_TEAMS) or "hockeyallsvenskan" in text_lower:
-        return "HockeyAllsvenskan", team_str
-    return None, team_str
+        return "HockeyAllsvenskan", team_str, matched_teams
+    return None, team_str, matched_teams
 
 def is_madhawk_article(entry, full_text):
     author = entry.get("author", "").lower()
@@ -88,21 +119,18 @@ def classify_news(title, is_madhawk):
     t = title.lower()
     if any(w in t for w in ["rykte", "ryktas", "avslöjar", "uppges"]):
         if is_madhawk:
-            return "MRMADHAWK", "🦅 MRMADHAWK AVSLÖJAR", "Rykte / Avslöjande", 10181046  # Lila
-        return "RYKTE", "🚨 RYKTE", "Rykte / Avslöjande", 15158332  # Röd
+            return "MRMADHAWK", "🦅 MRMADHAWK AVSLÖJAR", "Rykte / Avslöjande", 10181046
+        return "RYKTE", "🚨 RYKTE", "Rykte / Avslöjande", 15158332
     if any(w in t for w in ["lämnar", "bryter", "skilda vägar", "dumpas", "sparkas", "tackar för sig"]):
-        return "LAMNAR", "👋 LÄMNAR", "Lämnar klubben", 15105570      # Orange
+        return "LAMNAR", "👋 LÄMNAR", "Lämnar klubben", 15105570
     if any(w in t for w in ["lånas ut", "lånar"]):
-        return "LAN", "🔄 LÅN", "Utlåning", 15844367               # Guld/Gul
-    return "KLART", "✅ KLART", "Officiellt / Kontrakt", 3066993     # Grön
+        return "LAN", "🔄 LÅN", "Utlåning", 15844367
+    return "KLART", "✅ KLART", "Officiellt / Kontrakt", 3066993
 
 def is_duplicate_story(title, category, recent_items):
-    """Hindrar att Expressen och Hockeysverige postar exakt samma sak två gånger,
-    MEN tillåter ny post om status ändrats (t.ex. från RYKTE till KLART)."""
     clean_new = re.sub(r"[^a-zåäö0-9 ]", "", title.lower())
     for item in recent_items:
         if item["category"] != category:
-            # Om det var ett rykte igår och är KLART idag -> INTE en dubblett!
             continue
         clean_old = re.sub(r"[^a-zåäö0-9 ]", "", item["title"].lower())
         similarity = difflib.SequenceMatcher(None, clean_new, clean_old).ratio()
@@ -123,8 +151,11 @@ def send_discord_embed(source, title, link, summary, image_url, badge, status_la
         return
 
     full_text = f"{title} {summary}"
-    league, team_str = detect_league_and_team(full_text)
+    league, team_str, matched_teams = detect_league_and_team(full_text)
     league_display = league if league else "SHL / HockeyAllsvenskan"
+
+    pings = [f"<@&{TEAM_ROLES[t]}>" for t in matched_teams if TEAM_ROLES.get(t)]
+    content_str = " ".join(pings)
 
     clean_summary = html.unescape(re.sub(r"<[^>]+>", " ", summary))
     clean_summary = re.sub(r"\s+", " ", clean_summary).strip()
@@ -149,7 +180,11 @@ def send_discord_embed(source, title, link, summary, image_url, badge, status_la
     if image_url:
         embed["thumbnail"] = {"url": image_url}
 
-    response = requests.post(WEBHOOK_URL, json={"embeds": [embed]}, timeout=15)
+    payload = {"embeds": [embed]}
+    if content_str:
+        payload["content"] = content_str
+
+    response = requests.post(WEBHOOK_URL, json=payload, timeout=15)
     response.raise_for_status()
 
 def check_feeds():
@@ -173,7 +208,7 @@ def check_feeds():
                 continue
 
             has_transfer = any(kw in title_lower for kw in STRICT_TITLE_KEYWORDS)
-            league, _ = detect_league_and_team(full_text)
+            league, _, _ = detect_league_and_team(full_text)
             madhawk = is_madhawk_article(entry, full_text)
 
             if not ((has_transfer and league) or (madhawk and has_transfer)):
