@@ -58,12 +58,13 @@ MOVE_KEYWORDS = [
     "dumpas", "sparkas", "sparkad", "entledigas", "entledigad",
     "ny klubb", "nyförvärv", "välkommen till", "stannar i", "tackar för sig",
     "ny back", "ny center", "ny forward", "ny målvakt",
-    "ansluter till", "flyttar till", "återvänder till",
+    "ansluter till", "flyttar till", "återvänder till", "tar över",
 ]
 
 COACH_ROLES = [
     "huvudtränare", "assisterande tränare", "tränarstaben", "ledarstaben",
-    "ny tränare", "ny huvudtränare", "tränarbyte",
+    "ny tränare", "ny huvudtränare", "tränarbyte", "bakom bänken",
+    "sportchef", "klubbchef",
 ]
 
 SHL_TEAMS = [
@@ -77,7 +78,8 @@ HA_TEAMS = [
     "Vimmerby", "Visby/Roma",
 ]
 
-IGNORE_KEYWORDS = [
+# Ord som bara ska blockera om de finns i rubriken (inte i bakgrundstext)
+TITLE_IGNORE_KEYWORDS = [
     "nhl", "ahl", "tre kronor", "jvm", "damkronorna", "sdhl",
     "sänkte", "besegrade", "vann mot", "förlorade", "uttagning",
     "inför matchen", "krönika", "betyg", "avstängd", "anmäls",
@@ -131,7 +133,7 @@ def is_coach_move(title, summary):
     has_role = any(r in full_l for r in COACH_ROLES)
     has_action = any(a in title_l for a in MOVE_KEYWORDS) or any(
         a in full_l for a in [
-            "klar för", "ny huvudtränare", "ny tränare",
+            "klar för", "ny huvudtränare", "ny tränare", "tar över",
             "entledigad", "entledigas", "sparkad", "sparkas", "tränarbyte",
         ]
     )
@@ -183,10 +185,20 @@ def clean_summary_text(summary):
     if not txt:
         return ""
 
-    # Bryt vid första hela meningen (punkt/utrop/frågetecken följt av mellanslag)
-    m = re.search(r"^(.+?[.!?])(?:\s|$)", txt)
-    if m and len(m.group(1)) >= 25:
-        return m.group(1).strip()
+    # Dela upp i meningar och ta med upp till 260 tecken utan att klippa mitt i ett ord
+    sentences = re.findall(r"[^.!?]+[.!?]+(?=\s|$)", txt)
+    if sentences:
+        out = ""
+        for s in sentences:
+            s_clean = s.strip()
+            if not out:
+                out = s_clean
+            elif len(out) + 1 + len(s_clean) <= 260:
+                out += " " + s_clean
+            else:
+                break
+        if len(out) >= 25:
+            return out
 
     if len(txt) > 220:
         cut = txt[:220].rsplit(" ", 1)[0].rstrip(" ,;:-–—")
@@ -248,10 +260,9 @@ def check_feeds():
             link = entry.get("link", "")
             summary = entry.get("summary", "")
             full_text = f"{title} {summary}"
-            text_lower = full_text.lower()
             title_lower = title.lower()
 
-            if any(ig in text_lower for ig in IGNORE_KEYWORDS):
+            if any(ig in title_lower for ig in TITLE_IGNORE_KEYWORDS):
                 continue
 
             league, _, _ = detect_league_and_team(full_text)
