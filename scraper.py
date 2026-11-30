@@ -130,7 +130,10 @@ def is_coach_move(title, summary):
     full_l = f"{title} {summary}".lower()
     has_role = any(r in full_l for r in COACH_ROLES)
     has_action = any(a in title_l for a in MOVE_KEYWORDS) or any(
-        a in full_l for a in ["klar för", "ny huvudtränare", "ny tränare", "entledigad", "entledigas", "sparkad", "sparkas", "tränarbyte"]
+        a in full_l for a in [
+            "klar för", "ny huvudtränare", "ny tränare",
+            "entledigad", "entledigas", "sparkad", "sparkas", "tränarbyte",
+        ]
     )
     return has_role and has_action
 
@@ -143,7 +146,10 @@ def classify_news(title, summary, is_madhawk):
         return "RYKTE", "🚨 RYKTE", "Rykte / Avslöjande", 15158332
     if is_coach_move(title, summary):
         return "TRANARE", "🧑‍🏫 TRÄNARE", "Tränarbyte / Avtal", 12745742
-    if any(w in t for w in ["lämnar", "bryter", "skilda vägar", "dumpas", "sparkas", "sparkad", "entledigas", "entledigad", "tackar för sig"]):
+    if any(w in t for w in [
+        "lämnar", "bryter", "skilda vägar", "dumpas",
+        "sparkas", "sparkad", "entledigas", "entledigad", "tackar för sig",
+    ]):
         return "LAMNAR", "👋 LÄMNAR", "Lämnar klubben", 15105570
     if any(w in t for w in ["lånas ut", "lånar"]):
         return "LAN", "🔄 LÅN", "Utlåning", 15844367
@@ -243,4 +249,37 @@ def check_feeds():
             has_player_move = any(kw in title_lower for kw in MOVE_KEYWORDS)
             has_coach_move = is_coach_move(title, summary)
             is_valid_item = has_player_move or has_coach_move
-            madhawk = is_madhawk_article(
+            madhawk = is_madhawk_article(entry, full_text)
+
+            if not ((is_valid_item and league) or (madhawk and is_valid_item)):
+                continue
+
+            url_id = hashlib.md5(link.encode("utf-8")).hexdigest()
+            if url_id in state["urls"]:
+                continue
+
+            state["urls"].add(url_id)
+            state_changed = True
+
+            category, badge, status_label, color = classify_news(title, summary, madhawk)
+
+            if not first_run:
+                if is_duplicate_story(title, category, state["recent"]):
+                    print(f"Hoppar över dubblett: {title}")
+                    continue
+
+                print(f"Skickar: [{category}] {title}")
+                img = get_image_url(entry)
+                send_discord_embed(source, title, link, summary, img, badge, status_label, color)
+
+            state["recent"].append({"title": title, "category": category})
+
+    if first_run:
+        print("Första körningen klar! Nuvarande artiklar sparade som baslinje.")
+
+    if state_changed:
+        save_state(state)
+
+
+if __name__ == "__main__":
+    check_feeds()
