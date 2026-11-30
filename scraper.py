@@ -180,8 +180,17 @@ def clean_summary_text(summary):
     txt = html.unescape(re.sub(r"<[^>]+>", " ", summary or ""))
     txt = re.sub(r"\s*The post\s+.*?\s+appeared first on\s+.*$", "", txt, flags=re.I)
     txt = re.sub(r"\s+", " ", txt).strip()
-    if len(txt) > 180:
-        txt = txt[:177] + "..."
+    if not txt:
+        return ""
+
+    # Bryt vid första hela meningen (punkt/utrop/frågetecken följt av mellanslag)
+    m = re.search(r"^(.+?[.!?])(?:\s|$)", txt)
+    if m and len(m.group(1)) >= 25:
+        return m.group(1).strip()
+
+    if len(txt) > 220:
+        cut = txt[:220].rsplit(" ", 1)[0].rstrip(" ,;:-–—")
+        return cut + "..."
     return txt
 
 
