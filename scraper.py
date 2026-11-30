@@ -1,7 +1,7 @@
 import os
 import json
 import hashlib
-import requests
+from curl_cffi import requests
 from bs4 import BeautifulSoup
 
 WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL")
@@ -69,7 +69,7 @@ def scrape_transfers():
 
     for source in URLS:
         league = source["league"]
-        resp = requests.get(source["url"], headers=HEADERS, timeout=15)
+        resp = requests.get(source["url"], impersonate="chrome", timeout=15)
         resp.raise_for_status()
         soup = BeautifulSoup(resp.text, "html.parser")
 
