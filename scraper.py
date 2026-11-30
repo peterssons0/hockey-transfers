@@ -27,13 +27,14 @@ STRICT_TITLE_KEYWORDS = [
 ]
 
 SHL_TEAMS = [
-    "Skellefteå", "Luleå", "Frölunda", "Färjestad", "Brynäs", "Leksand",
-    "HV71", "Linköping", "Malmö", "Rögle", "Timrå", "Växjö", "Örebro", "MoDo"
+    "Skellefteå", "Luleå", "Frölunda", "Färjestad", "Brynäs", "Björklöven",
+    "HV71", "Linköping", "Malmö", "Rögle", "Timrå", "Växjö", "Örebro", "Djurgården"
 ]
 
 HA_TEAMS = [
-    "Djurgården", "Björklöven", "AIK", "Södertälje", "Karlskoga", "Mora",
-    "Västerås", "Nybro", "Kalmar", "Almtuna", "Östersund", "Tingsryd", "Vimmerby"
+    "Leksand", "MoDo", "AIK", "Södertälje", "Karlskoga", "Mora",
+    "Västerås", "Nybro", "Kalmar", "Almtuna", "Östersund", "Oskarshamn",
+    "Vimmerby", "Visby/Roma"
 ]
 
 # Blockerar matchreferat, landslag, tränarbyten, krönikor och tillbakablickar
