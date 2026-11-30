@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import hashlib
 import requests
@@ -12,21 +13,21 @@ RSS_FEEDS = [
     {"source": "Expressen Hockey", "url": "https://feeds.expressen.se/sport/hockey/"},
 ]
 
-# Nyckelord för att fånga upp transfers, rykten och kontraktsnyheter
 TRANSFER_KEYWORDS = [
     "klar för", "värvar", "rykte", "ryktas", "lämnar", "bryter",
-    "lånas ut", "lånar", "förlänger", "nytt kontrakt", "silly",
+    "skilda vägar", "lånas ut", "lånar", "förlänger", "nytt kontrakt",
     "bekräftat", "officiellt", "avslöjar", "uppges", "närmar sig",
     "presenterar", "skriver på", "dumpas", "sparkas"
 ]
 
-# Filtrera på SHL och HockeyAllsvenskan (inklusive lagnamn)
-LEAGUE_KEYWORDS = [
-    "shl", "hockeyallsvenskan", "allsvenskan",
-    "skellefteå", "luleå", "frölunda", "färjestad", "brynäs", "leksand",
-    "hv71", "linköping", "malmö", "rögle", "timrå", "växjö", "örebro", "modo",
-    "djurgården", "björklöven", "aik", "södertälje", "karlskoga", "mora",
-    "västerås", "nybro", "kalmar", "almtuna", "östersund", "tingsryd", "vimmerby"
+SHL_TEAMS = [
+    "Skellefteå", "Luleå", "Frölunda", "Färjestad", "Brynäs", "Leksand",
+    "HV71", "Linköping", "Malmö", "Rögle", "Timrå", "Växjö", "Örebro", "MoDo"
+]
+
+HA_TEAMS = [
+    "Djurgården", "Björklöven", "AIK", "Södertälje", "Karlskoga", "Mora",
+    "Västerås", "Nybro", "Kalmar", "Almtuna", "Östersund", "Tingsryd", "Vimmerby"
 ]
 
 def load_seen():
@@ -39,26 +40,65 @@ def save_seen(seen_set):
     with open(SEEN_FILE, "w", encoding="utf-8") as f:
         json.dump(list(seen_set)[-500:], f, indent=2)
 
-def send_discord_embed(source, title, link, summary, is_rumour):
+def detect_league_and_team(text):
+    text_lower = text.lower()
+    matched_teams = [t for t in SHL_TEAMS + HA_TEAMS if t.lower() in text_lower]
+    team_str = ", ".join(matched_teams) if matched_teams else "Ej specificerat"
+
+    if any(t.lower() in text_lower for t in SHL_TEAMS) or "shl" in text_lower:
+        return "SHL", team_str
+    if any(t.lower() in text_lower for t in HA_TEAMS) or "hockeyallsvenskan" in text_lower:
+        return "HockeyAllsvenskan", team_str
+    return None, team_str
+
+def classify_news(text):
+    t = text.lower()
+    if any(w in t for w in ["rykte", "ryktas", "avslöjar", "uppges", "närmar sig"]):
+        return "🚨 RYKTE", "Rykte / Avslöjande", 15158332  # Röd
+    if any(w in t for w in ["lämnar", "bryter", "skilda vägar", "dumpas", "sparkas"]):
+        return "👋 LÄMNAR", "Lämnar klubben", 15105570      # Orange
+    if any(w in t for w in ["lånas ut", "lånar", "lån"]):
+        return "🔄 LÅN", "Utlåning", 15844367               # Guld/Gul
+    return "✅ KLART", "Officiellt / Kontrakt", 3066993     # Grön
+
+def get_image_url(entry):
+    if "media_content" in entry and entry.media_content:
+        return entry.media_content[0].get("url")
+    if "enclosures" in entry and entry.enclosures:
+        return entry.enclosures[0].get("href")
+    return None
+
+def send_discord_embed(source, title, link, summary, image_url):
     if not WEBHOOK_URL:
         print("Varning: DISCORD_WEBHOOK_URL saknas!")
         return
 
-    color = 15158332 if is_rumour else 3066993  # Röd för rykte, Grön för övrigt
-    badge = "🚨 RYKTE / AVSLÖJANDE" if is_rumour else "🏒 SILLY SEASON"
+    full_text = f"{title} {summary}"
+    league, team_str = detect_league_and_team(full_text)
+    badge, status_label, color = classify_news(full_text)
 
-    # Korta ner sammanfattningen om den är lång och rensa bort eventuell HTML
-    clean_summary = summary.split("<")[0].strip()
-    if len(clean_summary) > 250:
-        clean_summary = clean_summary[:247] + "..."
+    # Rensa HTML-taggar ordentligt
+    clean_summary = re.sub(r"<[^>]+>", "", summary).strip()
+    if len(clean_summary) > 220:
+        clean_summary = clean_summary[:217] + "..."
 
     embed = {
-        "title": f"{badge}: {title}",
+        "author": {"name": f"{badge} • {league}"},
+        "title": title,
         "url": link,
-        "description": clean_summary,
         "color": color,
+        "fields": [
+            {"name": "Klubb", "value": team_str, "inline": True},
+            {"name": "Typ", "value": status_label, "inline": True},
+        ],
         "footer": {"text": f"Källa: {source}"}
     }
+
+    if clean_summary:
+        embed["description"] = clean_summary
+
+    if image_url:
+        embed["thumbnail"] = {"url": image_url}
 
     response = requests.post(WEBHOOK_URL, json={"embeds": [embed]}, timeout=15)
     response.raise_for_status()
@@ -76,14 +116,12 @@ def check_feeds():
             title = entry.get("title", "")
             link = entry.get("link", "")
             summary = entry.get("summary", "")
+            full_text = f"{title} {summary}"
 
-            full_text = f"{title} {summary}".lower()
+            has_transfer = any(kw in full_text.lower() for kw in TRANSFER_KEYWORDS)
+            league, _ = detect_league_and_team(full_text)
 
-            # Kontrollera att artikeln handlar om både transfer/rykte OCH SHL/HA
-            has_transfer = any(kw in full_text for kw in TRANSFER_KEYWORDS)
-            has_league = any(kw in full_text for kw in LEAGUE_KEYWORDS)
-
-            if not (has_transfer and has_league):
+            if not (has_transfer and league):
                 continue
 
             item_id = hashlib.md5(link.encode("utf-8")).hexdigest()
@@ -92,11 +130,10 @@ def check_feeds():
                 seen.add(item_id)
                 new_items_found = True
 
-                is_rumour = any(w in full_text for w in ["rykte", "ryktas", "avslöjar", "uppges", "närmar sig", "silly"])
-
                 if not first_run:
                     print(f"Skickar: {title}")
-                    send_discord_embed(source, title, link, summary, is_rumour)
+                    img = get_image_url(entry)
+                    send_discord_embed(source, title, link, summary, img)
 
     if first_run:
         print("Första körningen klar! Nuvarande artiklar sparade som baslinje.")
