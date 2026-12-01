@@ -32,15 +32,15 @@ jobs:
       - name: Kör skriptet
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-        run: python scraper.py
+        run: python ep_transfer_bot.py
 
-      - name: Spara uppdaterad historikfil (seen_transfers.json)
+      - name: Spara uppdaterad historikfil (seen_ep_transfers.json)
         run: |
           git config --global user.name "TransferBot"
           git config --global user.email "bot@noreply.github.com"
-          git add seen_transfers.json
+          git add seen_ep_transfers.json
           if ! git diff --staged --quiet; then
-            git commit -m "Uppdatera sedda transfers"
+            git commit -m "Uppdatera sedda EP-transfers"
             git pull --rebase origin "${GITHUB_REF_NAME:-main}"
             git push
           fi
