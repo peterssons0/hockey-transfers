@@ -8,7 +8,7 @@ import requests
 import feedparser
 
 WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL")
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 SEEN_FILE = "seen_transfers.json"
 
 RSS_FEEDS = [
@@ -122,9 +122,9 @@ def is_madhawk_article(entry, full_text):
     return any(x in author or x in t for x in ["johan svensson", "madhawk"])
 
 
-def analyze_with_gemini(title, summary, is_madhawk):
-    if not GEMINI_API_KEY:
-        print("Varning: GEMINI_API_KEY saknas!")
+def analyze_with_ai(title, summary, is_madhawk):
+    if not GROQ_API_KEY:
+        print("Varning: GROQ_API_KEY saknas!")
         return "ERROR"
 
     all_teams = ", ".join(SHL_TEAMS + HA_TEAMS)
@@ -160,19 +160,22 @@ Rubrik: {title}
 Ingress: {summary}
 """
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key={GEMINI_API_KEY}"
+    url = "https://api.groq.com/openai/v1/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {GROQ_API_KEY}",
+        "Content-Type": "application/json",
+    }
     payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "temperature": 0.0,
-            "responseMimeType": "application/json",
-        },
+        "model": "llama-3.3-70b-versatile",
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.0,
+        "response_format": {"type": "json_object"},
     }
 
     try:
-        res = requests.post(url, json=payload, timeout=20)
+        res = requests.post(url, headers=headers, json=payload, timeout=20)
         res.raise_for_status()
-        raw_text = res.json()["candidates"][0]["content"]["parts"][0]["text"]
+        raw_text = res.json()["choices"][0]["message"]["content"]
         parsed = json.loads(raw_text)
 
         cat = parsed.get("category", "IGNORERA").upper()
@@ -192,7 +195,7 @@ Ingress: {summary}
             "teams": valid_teams,
         }
     except Exception as e:
-        print(f"Gemini-fel vid analys av '{title}': {e}")
+        print(f"Groq-fel vid analys av '{title}': {e}")
         return "ERROR"
 
 
@@ -313,7 +316,7 @@ def check_feeds():
 
             print(f"[TESTAR AI] {title}")
             madhawk = is_madhawk_article(entry, full_text)
-            analysis = analyze_with_gemini(title, summary, madhawk)
+            analysis = analyze_with_ai(title, summary, madhawk)
 
             if analysis == "ERROR":
                 continue
