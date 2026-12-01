@@ -15,8 +15,6 @@ RSS_FEEDS = [
     {"source": "Expressen Hockey", "url": "https://feeds.expressen.se/sport/hockey/"},
 ]
 
-# Klistra in dina kopierade Roll-ID:n från Discord innanför citattecknen
-# Lämna tomt ("") för lag du inte vill pinga
 TEAM_ROLES = {
     # SHL (2026/2027)
     "Skellefteå": "544910143582896138",
@@ -78,12 +76,30 @@ HA_TEAMS = [
     "Vimmerby", "Visby/Roma",
 ]
 
-# Ord som bara ska blockera om de finns i rubriken (inte i bakgrundstext)
 TITLE_IGNORE_KEYWORDS = [
     "nhl", "ahl", "tre kronor", "jvm", "damkronorna", "sdhl",
     "sänkte", "besegrade", "vann mot", "förlorade", "uttagning",
     "inför matchen", "krönika", "betyg", "avstängd", "anmäls",
     "därför lämnade", "därför skrev", "ångrar", "podden", "studio",
+    "comeback", "spelklar", "skadad", "skada", "rehab",
+    "ärliga samtalet", "talar ut", "berättar om",
+]
+
+# Spärrar som kontrolleras mot hela texten (rubrik + ingress)
+FALSE_POSITIVE_PHRASES = [
+    "klar för comeback",
+    "spelklar",
+    "tillbaka efter skada",
+    "missat hela",
+    "varför det inte blev",
+    "blev inget spel",
+    "blev aldrig någon",
+    "tackade nej till",
+    "i somras",
+    "tidigare i höstas",
+    "valde i stället",
+    "valde istället",
+    "kopplades ihop med",
 ]
 
 
@@ -109,14 +125,31 @@ def save_state(state):
         json.dump(payload, f, indent=2, ensure_ascii=False)
 
 
-def detect_league_and_team(text):
-    text_lower = text.lower()
-    matched_teams = [t for t in SHL_TEAMS + HA_TEAMS if t.lower() in text_lower]
+def clean_html(raw):
+    txt = html.unescape(re.sub(r"<[^>]+>", " ", raw or ""))
+    txt = re.sub(r"\s*The post\s+.*?\s+appeared first on\s+.*$", "", txt, flags=re.I)
+    return re.sub(r"\s+", " ", txt).strip()
+
+
+def detect_league_and_team(title, summary):
+    title_l = title.lower()
+    full_l = f"{title} {summary}".lower()
+
+    # 1. Prioritera lag som faktiskt nämns i rubriken
+    title_teams = [t for t in SHL_TEAMS + HA_TEAMS if re.search(rf"\b{re.escape(t.lower())}\b", title_l)]
+    if title_teams:
+        matched_teams = title_teams
+    else:
+        # 2. Om inget lag står i rubriken: kräv att det inte är ett gammalt avskrivet rykte i brödtexten
+        if any(phrase in full_l for phrase in ["ryktades till", "kopplades ihop med", "i höstas", "i somras"]):
+            return None, "Ej specificerat", []
+        matched_teams = [t for t in SHL_TEAMS + HA_TEAMS if re.search(rf"\b{re.escape(t.lower())}\b", full_l)]
+
     team_str = ", ".join(matched_teams) if matched_teams else "Ej specificerat"
 
-    if any(t.lower() in text_lower for t in SHL_TEAMS) or "shl" in text_lower:
+    if any(t in SHL_TEAMS for t in matched_teams) or "shl" in title_l:
         return "SHL", team_str, matched_teams
-    if any(t.lower() in text_lower for t in HA_TEAMS) or "hockeyallsvenskan" in text_lower:
+    if any(t in HA_TEAMS for t in matched_teams) or "hockeyallsvenskan" in title_l:
         return "HockeyAllsvenskan", team_str, matched_teams
     return None, team_str, matched_teams
 
@@ -179,13 +212,10 @@ def get_image_url(entry):
 
 
 def clean_summary_text(summary):
-    txt = html.unescape(re.sub(r"<[^>]+>", " ", summary or ""))
-    txt = re.sub(r"\s*The post\s+.*?\s+appeared first on\s+.*$", "", txt, flags=re.I)
-    txt = re.sub(r"\s+", " ", txt).strip()
+    txt = clean_html(summary)
     if not txt:
         return ""
 
-    # Dela upp i meningar och ta med upp till 260 tecken utan att klippa mitt i ett ord
     sentences = re.findall(r"[^.!?]+[.!?]+(?=\s|$)", txt)
     if sentences:
         out = ""
@@ -206,15 +236,12 @@ def clean_summary_text(summary):
     return txt
 
 
-def send_discord_embed(source, title, link, summary, image_url, badge, status_label, color):
+def send_discord_embed(source, title, link, summary, image_url, badge, status_label, color, league, team_str, matched_teams):
     if not WEBHOOK_URL:
         print("Varning: DISCORD_WEBHOOK_URL saknas!")
         return
 
-    full_text = f"{title} {summary}"
-    league, team_str, matched_teams = detect_league_and_team(full_text)
     league_display = league if league else "SHL / HockeyAllsvenskan"
-
     pings = [f"<@&{TEAM_ROLES[t]}>" for t in matched_teams if TEAM_ROLES.get(t)]
     content_str = " ".join(pings)
 
@@ -256,16 +283,20 @@ def check_feeds():
         feed = feedparser.parse(feed_info["url"])
 
         for entry in reversed(feed.entries[:30]):
-            title = html.unescape(entry.get("title", "")).strip()
+            title = clean_html(entry.get("title", ""))
             link = entry.get("link", "")
-            summary = entry.get("summary", "")
+            summary = clean_html(entry.get("summary", ""))
             full_text = f"{title} {summary}"
             title_lower = title.lower()
+            full_lower = full_text.lower()
 
             if any(ig in title_lower for ig in TITLE_IGNORE_KEYWORDS):
                 continue
 
-            league, _, _ = detect_league_and_team(full_text)
+            if any(phrase in full_lower for phrase in FALSE_POSITIVE_PHRASES):
+                continue
+
+            league, team_str, matched_teams = detect_league_and_team(title, summary)
             has_player_move = any(kw in title_lower for kw in MOVE_KEYWORDS)
             has_coach_move = is_coach_move(title, summary)
             is_valid_item = has_player_move or has_coach_move
@@ -290,7 +321,10 @@ def check_feeds():
 
                 print(f"Skickar: [{category}] {title}")
                 img = get_image_url(entry)
-                send_discord_embed(source, title, link, summary, img, badge, status_label, color)
+                send_discord_embed(
+                    source, title, link, summary, img,
+                    badge, status_label, color, league, team_str, matched_teams
+                )
 
             state["recent"].append({"title": title, "category": category})
 
