@@ -68,6 +68,7 @@ CANDIDATE_KEYWORDS = [
     "dumpas", "sparkas", "sparkad", "entledigas", "entledigad",
     "ny klubb", "nyförvärv", "stannar", "tackar för sig",
     "ansluter", "flyttar", "återvänder", "tar över", "tränare", "sportchef",
+    "slutförhandlar",
 ]
 
 HARD_IGNORE_TITLE = [
@@ -124,7 +125,7 @@ def is_madhawk_article(entry, full_text):
 def analyze_with_gemini(title, summary, is_madhawk):
     if not GEMINI_API_KEY:
         print("Varning: GEMINI_API_KEY saknas!")
-        return None
+        return "ERROR"
 
     all_teams = ", ".join(SHL_TEAMS + HA_TEAMS)
     prompt = f"""Du är en strikt redaktör för en svensk hockey-Discord som ENDAST bevakar aktuella spelar- och tränarövergångar, förlängningar, avsked, lån och seriösa transferrykten som direkt berör en klubb i SHL eller HockeyAllsvenskan (säsongen 2026/2027).
@@ -146,7 +147,7 @@ REGLER FÖR KLUBB-MATCHNING:
 KATEGORIER (välj exakt en):
 - "KLART": Bekräftat nyförvärv till ett SHL/HA-lag.
 - "FORLANGER": Bekräftad kontraktsförlängning i ett SHL/HA-lag.
-- "RYKTE": Aktuellt transferrykte som rör ett SHL/HA-lag.
+- "RYKTE": Aktuellt transferrykte som rör ett SHL/HA-lag (t.ex. slutförhandlar, jagas av, aktuell för).
 - "LAN": Bekräftad utlåning eller inlåning.
 - "LAMNAR": Spelare lämnar eller bryter kontraktet med ett SHL/HA-lag.
 - "TRANARE": Ny tränare/sportchef eller tränare/sportchef som sparkas/lämnar ett SHL/HA-lag.
@@ -159,7 +160,7 @@ Rubrik: {title}
 Ingress: {summary}
 """
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_API_KEY}"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
@@ -192,7 +193,7 @@ Ingress: {summary}
         }
     except Exception as e:
         print(f"Gemini-fel vid analys av '{title}': {e}")
-        return None
+        return "ERROR"
 
 
 def is_duplicate_story(title, category, teams, recent_items):
@@ -303,14 +304,21 @@ def check_feeds():
             if url_id in state["urls"]:
                 continue
 
-            state["urls"].add(url_id)
-            state_changed = True
-
             if first_run:
+                state["urls"].add(url_id)
+                state_changed = True
                 continue
 
             madhawk = is_madhawk_article(entry, full_text)
             analysis = analyze_with_gemini(title, summary, madhawk)
+
+            if analysis == "ERROR":
+                # Spara inte i seen_transfers.json vid API-fel så artikeln testas igen nästa körning
+                continue
+
+            state["urls"].add(url_id)
+            state_changed = True
+
             if not analysis:
                 print(f"AI filtrerade bort: {title}")
                 continue
