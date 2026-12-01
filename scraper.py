@@ -286,6 +286,7 @@ def check_feeds():
     for feed_info in RSS_FEEDS:
         source = feed_info["source"]
         feed = feedparser.parse(feed_info["url"])
+        print(f"Läser {source}: {len(feed.entries)} artiklar i flödet.")
 
         for entry in reversed(feed.entries[:40]):
             title = clean_html(entry.get("title", ""))
@@ -302,6 +303,7 @@ def check_feeds():
 
             url_id = hashlib.md5(link.encode("utf-8")).hexdigest()
             if url_id in state["urls"]:
+                print(f"[SKIP SEEN] {title}")
                 continue
 
             if first_run:
@@ -309,25 +311,25 @@ def check_feeds():
                 state_changed = True
                 continue
 
+            print(f"[TESTAR AI] {title}")
             madhawk = is_madhawk_article(entry, full_text)
             analysis = analyze_with_gemini(title, summary, madhawk)
 
             if analysis == "ERROR":
-                # Spara inte i seen_transfers.json vid API-fel så artikeln testas igen nästa körning
                 continue
 
             state["urls"].add(url_id)
             state_changed = True
 
             if not analysis:
-                print(f"AI filtrerade bort: {title}")
+                print(f"[AI IGNORERA] {title}")
                 continue
 
             if is_duplicate_story(title, analysis["category"], analysis["teams"], state["recent"]):
-                print(f"Hoppar över dubblett: {title}")
+                print(f"[SKIP DUBBLETT] {title}")
                 continue
 
-            print(f"Skickar: [{analysis['category']}] {title} -> {analysis['teams']}")
+            print(f"[SKICKAR] [{analysis['category']}] {title} -> {analysis['teams']}")
             img = get_image_url(entry)
             send_discord_embed(source, title, link, summary, img, analysis)
             state["recent"].append({
