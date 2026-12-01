@@ -60,7 +60,7 @@ EXTENSION_KEYWORDS = [
 ]
 
 RUMOR_KEYWORDS = [
-    "rykte", "ryktas", "avslöjar", "uppges", "uppgifter", "kan värva",
+    "rykte", "ryktas", "avslöjar", "uppges", "kan värva",
     "jagad av", "aktuell för",
 ]
 
@@ -96,7 +96,7 @@ TITLE_IGNORE_KEYWORDS = [
     "inför matchen", "krönika", "betyg", "avstängd", "anmäls",
     "därför lämnade", "därför skrev", "ångrar", "podden", "studio",
     "comeback", "spelklar", "skadad", "skada", "rehab", "frånvaro",
-    "ärliga samtalet", "talar ut", "berättar om", "sprack",
+    "ärliga samtalet", "talar ut", "berättar om", "sprack", "slår tillbaka",
 ]
 
 FALSE_POSITIVE_PHRASES = [
@@ -149,6 +149,13 @@ def detect_league_and_team(title, summary):
     title_l = title.lower()
     full_l = f"{title} {summary}".lower()
 
+    # Rensa rena motståndarformuleringar som "vinsten mot Malmö" / "matchen mot Malmö"
+    cleaned_full_l = re.sub(
+        r"\b(?:vinsten|förlusten|segern|matchen|mötet)\s+mot\s+[a-zåäö/]+",
+        "",
+        full_l,
+    )
+
     title_teams = [
         t for t in SHL_TEAMS + HA_TEAMS
         if re.search(rf"\b{re.escape(t.lower())}\b", title_l)
@@ -163,7 +170,7 @@ def detect_league_and_team(title, summary):
             return None, "Ej specificerat", []
         matched_teams = [
             t for t in SHL_TEAMS + HA_TEAMS
-            if re.search(rf"\b{re.escape(t.lower())}\b", full_l)
+            if re.search(rf"\b{re.escape(t.lower())}\b", cleaned_full_l)
         ]
 
     team_str = ", ".join(matched_teams) if matched_teams else "Ej specificerat"
@@ -202,25 +209,26 @@ def classify_news(title, summary, is_madhawk):
     full_l = f"{title} {summary}".lower()
     blocked_terms = FALSE_POSITIVE_PHRASES + ["comeback", "spelklar", "skada", "skadad"]
 
-    if any(w in t for w in ["rykte", "ryktas", "avslöjar", "uppges", "uppgifter"]):
+    # Tränarförändringar kollas före rykten så t.ex. "entlediga" inte fastnar på "uppgifter"
+    if is_coach_move(title, summary):
+        return "TRANARE", "🧑‍🏫 TRÄNARE", "Tränarbyte / Avtal", 12745742
+
+    if any(w in t for w in ["rykte", "ryktas", "avslöjar", "uppges"]):
         if is_madhawk:
             return "MRMADHAWK", "🦅 MRMADHAWK AVSLÖJAR", "Rykte / Avslöjande", 10181046
         return "RYKTE", "🚨 RYKTE", "Rykte / Avslöjande", 15158332
 
-    if is_coach_move(title, summary):
-        return "TRANARE", "🧑‍🏫 TRÄNARE", "Tränarbyte / Avtal", 12745742
-
     if any(w in t for w in LEAVE_KEYWORDS):
         return "LAMNAR", "👋 LÄMNAR", "Lämnar klubben", 15105570
 
-    if any(w in t for w in ["lånas ut", "lånar"]):
+    if any(w in t for w in LOAN_KEYWORDS):
         return "LAN", "🔄 LÅN", "Utlåning", 15844367
 
-    if any(w in t or w in full_l for w in EXTENSION_KEYWORDS):
+    if any(w in t for w in EXTENSION_KEYWORDS):
         if not any(bad in full_l for bad in blocked_terms):
             return "FORLANGNING", "✍️ FÖRLÄNGER", "Förlängning", 3447003
 
-    if any(w in t or w in full_l for w in CONFIRM_SIGNING_KEYWORDS):
+    if any(w in t for w in CONFIRM_SIGNING_KEYWORDS):
         if not any(bad in full_l for bad in blocked_terms):
             return "KLART", "✅ KLART", "Officiellt / Kontrakt", 3066993
 
