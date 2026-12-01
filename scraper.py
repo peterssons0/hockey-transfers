@@ -8,6 +8,7 @@ import requests
 import feedparser
 
 WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 SEEN_FILE = "seen_transfers.json"
 
 RSS_FEEDS = [
@@ -48,37 +49,6 @@ TEAM_ROLES = {
     "Visby/Roma": "1500425052737503322",
 }
 
-CONFIRM_SIGNING_KEYWORDS = [
-    "klar för", "värvar", "skriver på", "skrivit på", "presenterar",
-    "presenteras", "nyförvärv", "välkommen till", "ansluter till",
-    "flyttar till", "återvänder till", "bekräftat", "bekräftar",
-    "officiellt", "ny back", "ny center", "ny forward", "ny målvakt",
-]
-
-EXTENSION_KEYWORDS = [
-    "förlänger", "förlängde", "nytt kontrakt", "stannar i",
-]
-
-RUMOR_KEYWORDS = [
-    "rykte", "ryktas", "avslöjar", "uppges", "kan värva",
-    "jagad av", "aktuell för",
-]
-
-LEAVE_KEYWORDS = [
-    "lämnar", "bryter", "skilda vägar", "dumpas", "sparkas",
-    "sparkad", "entledigas", "entledigad", "tackar för sig",
-]
-
-LOAN_KEYWORDS = [
-    "lånas ut", "lånar", "lån",
-]
-
-COACH_ROLES = [
-    "huvudtränare", "assisterande tränare", "tränarstaben", "ledarstaben",
-    "ny tränare", "ny huvudtränare", "tränarbyte", "bakom bänken",
-    "sportchef", "klubbchef",
-]
-
 SHL_TEAMS = [
     "Skellefteå", "Luleå", "Frölunda", "Färjestad", "Brynäs", "Björklöven",
     "HV71", "Linköping", "Malmö", "Rögle", "Timrå", "Växjö", "Örebro", "Djurgården",
@@ -90,31 +60,31 @@ HA_TEAMS = [
     "Vimmerby", "Visby/Roma",
 ]
 
-TITLE_IGNORE_KEYWORDS = [
-    "nhl", "ahl", "tre kronor", "jvm", "damkronorna", "sdhl",
-    "sänkte", "besegrade", "vann mot", "förlorade", "uttagning",
-    "inför matchen", "krönika", "betyg", "avstängd", "anmäls",
-    "därför lämnade", "därför skrev", "ångrar", "podden", "studio",
-    "comeback", "spelklar", "skadad", "skada", "rehab", "frånvaro",
-    "ärliga samtalet", "talar ut", "berättar om", "sprack", "slår tillbaka",
+CANDIDATE_KEYWORDS = [
+    "klar", "värvar", "rykte", "ryktas", "lämnar", "bryter", "skilda vägar",
+    "lånas", "lånar", "lån", "förlänger", "förlängde", "nytt kontrakt",
+    "bekräftat", "bekräftar", "officiellt", "avslöjar", "uppges",
+    "presenterar", "presenteras", "skriver på", "skrivit på",
+    "dumpas", "sparkas", "sparkad", "entledigas", "entledigad",
+    "ny klubb", "nyförvärv", "stannar", "tackar för sig",
+    "ansluter", "flyttar", "återvänder", "tar över", "tränare", "sportchef",
 ]
 
-FALSE_POSITIVE_PHRASES = [
-    "klar för comeback",
-    "spelklar",
-    "tillbaka efter skada",
-    "missat hela",
-    "varför det inte blev",
-    "blev inget spel",
-    "blev aldrig någon",
-    "tackade nej till",
-    "i somras",
-    "i våras",
-    "tidigare i höstas",
-    "valde i stället",
-    "valde istället",
-    "kopplades ihop med",
+HARD_IGNORE_TITLE = [
+    "sänkte", "besegrade", "vann mot", "förlorade", "inför matchen",
+    "krönika", "betyg", "avstängd", "anmäls", "podden", "studio",
+    "comeback", "spelklar", "rehab", "tre kronor", "jvm", "damkronorna", "sdhl",
 ]
+
+CATEGORY_META = {
+    "KLART": ("✅ KLART", "Officiellt / Kontrakt", 3066993),
+    "FORLANGER": ("✍️ FÖRLÄNGER", "Förlängning", 3447003),
+    "RYKTE": ("🚨 RYKTE", "Rykte / Avslöjande", 15158332),
+    "MRMADHAWK": ("🦅 MRMADHAWK AVSLÖJAR", "Rykte / Avslöjande", 10181046),
+    "LAN": ("🔄 LÅN", "Utlåning", 15844367),
+    "LAMNAR": ("👋 LÄMNAR", "Lämnar klubben", 15105570),
+    "TRANARE": ("🧑‍🏫 TRÄNARE", "Tränarbyte / Avtal", 12745742),
+}
 
 
 def load_state():
@@ -145,104 +115,95 @@ def clean_html(raw):
     return re.sub(r"\s+", " ", txt).strip()
 
 
-def detect_league_and_team(title, summary):
-    title_l = title.lower()
-    full_l = f"{title} {summary}".lower()
-
-    # Rensa rena motståndarformuleringar som "vinsten mot Malmö" / "matchen mot Malmö"
-    cleaned_full_l = re.sub(
-        r"\b(?:vinsten|förlusten|segern|matchen|mötet)\s+mot\s+[a-zåäö/]+",
-        "",
-        full_l,
-    )
-
-    title_teams = [
-        t for t in SHL_TEAMS + HA_TEAMS
-        if re.search(rf"\b{re.escape(t.lower())}\b", title_l)
-    ]
-    if title_teams:
-        matched_teams = title_teams
-    else:
-        if any(
-            phrase in full_l
-            for phrase in ["ryktades till", "kopplades ihop med", "i höstas", "i somras", "i våras"]
-        ):
-            return None, "Ej specificerat", []
-        matched_teams = [
-            t for t in SHL_TEAMS + HA_TEAMS
-            if re.search(rf"\b{re.escape(t.lower())}\b", cleaned_full_l)
-        ]
-
-    team_str = ", ".join(matched_teams) if matched_teams else "Ej specificerat"
-
-    if any(t in SHL_TEAMS for t in matched_teams) or "shl" in title_l:
-        return "SHL", team_str, matched_teams
-    if any(t in HA_TEAMS for t in matched_teams) or "hockeyallsvenskan" in title_l:
-        return "HockeyAllsvenskan", team_str, matched_teams
-    return None, team_str, matched_teams
-
-
 def is_madhawk_article(entry, full_text):
     author = entry.get("author", "").lower()
     t = full_text.lower()
     return any(x in author or x in t for x in ["johan svensson", "madhawk"])
 
 
-def is_coach_move(title, summary):
-    title_l = title.lower()
-    full_l = f"{title} {summary}".lower()
-    has_role = any(r in full_l for r in COACH_ROLES)
-    has_action = any(
-        a in title_l for a in CONFIRM_SIGNING_KEYWORDS + EXTENSION_KEYWORDS + RUMOR_KEYWORDS + LEAVE_KEYWORDS
-    ) or any(
-        a in full_l
-        for a in [
-            "klar för", "ny huvudtränare", "ny tränare", "tar över",
-            "entledigad", "entledigas", "sparkad", "sparkas", "tränarbyte",
-        ]
-    )
-    return has_role and has_action
+def analyze_with_gemini(title, summary, is_madhawk):
+    if not GEMINI_API_KEY:
+        print("Varning: GEMINI_API_KEY saknas!")
+        return None
+
+    all_teams = ", ".join(SHL_TEAMS + HA_TEAMS)
+    prompt = f"""Du är en strikt redaktör för en svensk hockey-Discord som ENDAST bevakar aktuella spelar- och tränarövergångar, förlängningar, avsked, lån och seriösa transferrykten som direkt berör en klubb i SHL eller HockeyAllsvenskan (säsongen 2026/2027).
+
+Analysera artikeln nedan och avgör om den ska publiceras eller ignoreras.
+
+REGLER FÖR IGNORERA (sätt category = "IGNORERA"):
+- Skadeuppdateringar eller comeback efter skada (t.ex. "Klar för comeback", "Spelklar").
+- Spelare som tidigare spelat i en svensk klubb men nu flyttar mellan utländska klubbar (t.ex. "Tidigare AIK-backen klar för Salzburg").
+- Gamla rykten eller samtal från tidigare säsonger/somras som inte blev av (t.ex. "Därför blev det inte...", "Avslöjar samtalet i somras").
+- Efterhandskommentarer, försvarstal eller reaktioner på ett redan känt beslut (t.ex. "Slår tillbaka efter uppgifterna", "Talar ut om avskedet").
+- Matchreferat, uttagningar, avstängningar eller rena NHL/AHL-nyheter utan direkt koppling till ett SHL- eller HockeyAllsvenskan-lag.
+
+REGLER FÖR KLUBB-MATCHNING:
+- Välj ENDAST lag ur denna exakta lista: {all_teams}
+- Ta ENDAST med lag som faktiskt värvar, förlänger med, lånar, ryktas värva eller tappar/sparkar personen i fråga.
+- Ta ALDRIG med lag som bara nämns som matchmotståndare (t.ex. "Vinsten mot Malmö") eller som spelarens gamla klubb för flera år sedan.
+
+KATEGORIER (välj exakt en):
+- "KLART": Bekräftat nyförvärv till ett SHL/HA-lag.
+- "FORLANGER": Bekräftad kontraktsförlängning i ett SHL/HA-lag.
+- "RYKTE": Aktuellt transferrykte som rör ett SHL/HA-lag.
+- "LAN": Bekräftad utlåning eller inlåning.
+- "LAMNAR": Spelare lämnar eller bryter kontraktet med ett SHL/HA-lag.
+- "TRANARE": Ny tränare/sportchef eller tränare/sportchef som sparkas/lämnar ett SHL/HA-lag.
+- "IGNORERA": Allt annat.
+
+Svara ENDAST med giltig JSON i exakt detta format:
+{{"category": "KLART", "league": "SHL", "teams": ["Skellefteå"]}}
+
+Rubrik: {title}
+Ingress: {summary}
+"""
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.0,
+            "responseMimeType": "application/json",
+        },
+    }
+
+    try:
+        res = requests.post(url, json=payload, timeout=20)
+        res.raise_for_status()
+        raw_text = res.json()["candidates"][0]["content"]["parts"][0]["text"]
+        parsed = json.loads(raw_text)
+
+        cat = parsed.get("category", "IGNORERA").upper()
+        if cat == "RYKTE" and is_madhawk:
+            cat = "MRMADHAWK"
+        if cat not in CATEGORY_META:
+            return None
+
+        valid_teams = [t for t in parsed.get("teams", []) if t in TEAM_ROLES]
+        if not valid_teams:
+            return None
+
+        league = "SHL" if any(t in SHL_TEAMS for t in valid_teams) else "HockeyAllsvenskan"
+        return {
+            "category": cat,
+            "league": league,
+            "teams": valid_teams,
+        }
+    except Exception as e:
+        print(f"Gemini-fel vid analys av '{title}': {e}")
+        return None
 
 
-def classify_news(title, summary, is_madhawk):
-    t = title.lower()
-    full_l = f"{title} {summary}".lower()
-    blocked_terms = FALSE_POSITIVE_PHRASES + ["comeback", "spelklar", "skada", "skadad"]
-
-    # Tränarförändringar kollas före rykten så t.ex. "entlediga" inte fastnar på "uppgifter"
-    if is_coach_move(title, summary):
-        return "TRANARE", "🧑‍🏫 TRÄNARE", "Tränarbyte / Avtal", 12745742
-
-    if any(w in t for w in ["rykte", "ryktas", "avslöjar", "uppges"]):
-        if is_madhawk:
-            return "MRMADHAWK", "🦅 MRMADHAWK AVSLÖJAR", "Rykte / Avslöjande", 10181046
-        return "RYKTE", "🚨 RYKTE", "Rykte / Avslöjande", 15158332
-
-    if any(w in t for w in LEAVE_KEYWORDS):
-        return "LAMNAR", "👋 LÄMNAR", "Lämnar klubben", 15105570
-
-    if any(w in t for w in LOAN_KEYWORDS):
-        return "LAN", "🔄 LÅN", "Utlåning", 15844367
-
-    if any(w in t for w in EXTENSION_KEYWORDS):
-        if not any(bad in full_l for bad in blocked_terms):
-            return "FORLANGNING", "✍️ FÖRLÄNGER", "Förlängning", 3447003
-
-    if any(w in t for w in CONFIRM_SIGNING_KEYWORDS):
-        if not any(bad in full_l for bad in blocked_terms):
-            return "KLART", "✅ KLART", "Officiellt / Kontrakt", 3066993
-
-    return None, None, None, None
-
-
-def is_duplicate_story(title, category, recent_items):
+def is_duplicate_story(title, category, teams, recent_items):
     clean_new = re.sub(r"[^a-zåäö0-9 ]", "", title.lower())
     for item in recent_items:
         if item["category"] != category:
             continue
         clean_old = re.sub(r"[^a-zåäö0-9 ]", "", item["title"].lower())
         similarity = difflib.SequenceMatcher(None, clean_new, clean_old).ratio()
-        if similarity > 0.72:
+        same_team = bool(set(teams) & set(item.get("teams", [])))
+        if similarity > 0.72 or (same_team and similarity > 0.45):
             return True
     return False
 
@@ -259,7 +220,6 @@ def clean_summary_text(summary):
     txt = clean_html(summary)
     if not txt:
         return ""
-
     sentences = re.findall(r"[^.!?]+[.!?]+(?=\s|$)", txt)
     if sentences:
         out = ""
@@ -273,26 +233,27 @@ def clean_summary_text(summary):
                 break
         if len(out) >= 25:
             return out
-
     if len(txt) > 220:
         cut = txt[:220].rsplit(" ", 1)[0].rstrip(" ,;:-–—")
         return cut + "..."
     return txt
 
 
-def send_discord_embed(source, title, link, summary, image_url, badge, status_label, color, league, team_str, matched_teams):
+def send_discord_embed(source, title, link, summary, image_url, analysis):
     if not WEBHOOK_URL:
         print("Varning: DISCORD_WEBHOOK_URL saknas!")
         return
 
-    league_display = league if league else "SHL / HockeyAllsvenskan"
-    pings = [f"<@&{TEAM_ROLES[t]}>" for t in matched_teams if TEAM_ROLES.get(t)]
+    badge, status_label, color = CATEGORY_META[analysis["category"]]
+    teams = analysis["teams"]
+    team_str = ", ".join(teams)
+    pings = [f"<@&{TEAM_ROLES[t]}>" for t in teams if TEAM_ROLES.get(t)]
     content_str = " ".join(pings)
 
     desc = clean_summary_text(summary)
 
     embed = {
-        "author": {"name": f"{badge} • {league_display}"},
+        "author": {"name": f"{badge} • {analysis['league']}"},
         "title": title,
         "url": link,
         "color": color,
@@ -305,7 +266,6 @@ def send_discord_embed(source, title, link, summary, image_url, badge, status_la
 
     if desc:
         embed["description"] = desc
-
     if image_url:
         embed["thumbnail"] = {"url": image_url}
 
@@ -322,43 +282,21 @@ def check_feeds():
     first_run = len(state["urls"]) == 0
     state_changed = False
 
-    all_move_keywords = (
-        CONFIRM_SIGNING_KEYWORDS
-        + EXTENSION_KEYWORDS
-        + RUMOR_KEYWORDS
-        + LEAVE_KEYWORDS
-        + LOAN_KEYWORDS
-    )
-
     for feed_info in RSS_FEEDS:
         source = feed_info["source"]
         feed = feedparser.parse(feed_info["url"])
 
-        for entry in reversed(feed.entries[:50]):
+        for entry in reversed(feed.entries[:40]):
             title = clean_html(entry.get("title", ""))
             link = entry.get("link", "")
             summary = clean_html(entry.get("summary", ""))
             full_text = f"{title} {summary}"
             title_lower = title.lower()
-            full_lower = full_text.lower()
 
-            if any(ig in title_lower for ig in TITLE_IGNORE_KEYWORDS):
+            if any(ig in title_lower for ig in HARD_IGNORE_TITLE):
                 continue
 
-            if any(phrase in full_lower for phrase in FALSE_POSITIVE_PHRASES):
-                continue
-
-            league, team_str, matched_teams = detect_league_and_team(title, summary)
-            has_player_move = any(kw in title_lower for kw in all_move_keywords)
-            has_coach_move = is_coach_move(title, summary)
-            is_valid_item = has_player_move or has_coach_move
-            madhawk = is_madhawk_article(entry, full_text)
-
-            if not ((is_valid_item and league) or (madhawk and is_valid_item)):
-                continue
-
-            category, badge, status_label, color = classify_news(title, summary, madhawk)
-            if not category:
+            if not any(kw in title_lower for kw in CANDIDATE_KEYWORDS):
                 continue
 
             url_id = hashlib.md5(link.encode("utf-8")).hexdigest()
@@ -368,19 +306,27 @@ def check_feeds():
             state["urls"].add(url_id)
             state_changed = True
 
-            if not first_run:
-                if is_duplicate_story(title, category, state["recent"]):
-                    print(f"Hoppar över dubblett: {title}")
-                    continue
+            if first_run:
+                continue
 
-                print(f"Skickar: [{category}] {title}")
-                img = get_image_url(entry)
-                send_discord_embed(
-                    source, title, link, summary, img,
-                    badge, status_label, color, league, team_str, matched_teams
-                )
+            madhawk = is_madhawk_article(entry, full_text)
+            analysis = analyze_with_gemini(title, summary, madhawk)
+            if not analysis:
+                print(f"AI filtrerade bort: {title}")
+                continue
 
-            state["recent"].append({"title": title, "category": category})
+            if is_duplicate_story(title, analysis["category"], analysis["teams"], state["recent"]):
+                print(f"Hoppar över dubblett: {title}")
+                continue
+
+            print(f"Skickar: [{analysis['category']}] {title} -> {analysis['teams']}")
+            img = get_image_url(entry)
+            send_discord_embed(source, title, link, summary, img, analysis)
+            state["recent"].append({
+                "title": title,
+                "category": analysis["category"],
+                "teams": analysis["teams"],
+            })
 
     if first_run:
         print("Första körningen klar! Nuvarande artiklar sparade som baslinje.")
