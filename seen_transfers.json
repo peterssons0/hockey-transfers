@@ -1,7 +1,12 @@
 {
   "urls": [
+    "3ca206ef1b2a9c42835b76022ba8f3c2",
+    "platshallare",
+    "0c10865c31da1ccbd9a0b4bf824a1d7b",
+    "1fe303384b74eb6952ff274d42e94d76",
     "95230e916e8cddd266f36c45dd627e4d",
-    "platshallare"
+    "2085c5af8753d3f9946107620e4d511e",
+    "3d487457779ffd6556f8136df812839e"
   ],
   "recent": [
     {
@@ -39,6 +44,20 @@
     {
       "title": "Tidigare AIK-backen klar för ny klubb",
       "category": "KLART"
+    },
+    {
+      "title": "Mikael ”Musse” Håkanson tar över Djurgården",
+      "category": "TRANARE",
+      "teams": [
+        "Djurgården"
+      ]
+    },
+    {
+      "title": "Maxime Fortier slutförhandlar med Björklöven – återvänder inom kort",
+      "category": "MRMADHAWK",
+      "teams": [
+        "Björklöven"
+      ]
     }
   ]
 }
