@@ -48,15 +48,29 @@ TEAM_ROLES = {
     "Visby/Roma": "1500425052737503322",
 }
 
-MOVE_KEYWORDS = [
-    "klar för", "värvar", "rykte", "ryktas", "lämnar", "bryter",
-    "skilda vägar", "lånas ut", "lånar", "förlänger", "nytt kontrakt",
-    "bekräftat", "bekräftar", "officiellt", "avslöjar", "uppges",
-    "presenterar", "presenteras", "skriver på", "skrivit på",
-    "dumpas", "sparkas", "sparkad", "entledigas", "entledigad",
-    "ny klubb", "nyförvärv", "välkommen till", "stannar i", "tackar för sig",
-    "ny back", "ny center", "ny forward", "ny målvakt",
-    "ansluter till", "flyttar till", "återvänder till", "tar över",
+CONFIRM_SIGNING_KEYWORDS = [
+    "klar för", "värvar", "skriver på", "skrivit på", "presenterar",
+    "presenteras", "nyförvärv", "välkommen till", "ansluter till",
+    "flyttar till", "återvänder till", "bekräftat", "bekräftar",
+    "officiellt", "ny back", "ny center", "ny forward", "ny målvakt",
+]
+
+EXTENSION_KEYWORDS = [
+    "förlänger", "förlängde", "nytt kontrakt", "stannar i",
+]
+
+RUMOR_KEYWORDS = [
+    "rykte", "ryktas", "avslöjar", "uppges", "uppgifter", "kan värva",
+    "jagad av", "aktuell för",
+]
+
+LEAVE_KEYWORDS = [
+    "lämnar", "bryter", "skilda vägar", "dumpas", "sparkas",
+    "sparkad", "entledigas", "entledigad", "tackar för sig",
+]
+
+LOAN_KEYWORDS = [
+    "lånas ut", "lånar", "lån",
 ]
 
 COACH_ROLES = [
@@ -81,11 +95,10 @@ TITLE_IGNORE_KEYWORDS = [
     "sänkte", "besegrade", "vann mot", "förlorade", "uttagning",
     "inför matchen", "krönika", "betyg", "avstängd", "anmäls",
     "därför lämnade", "därför skrev", "ångrar", "podden", "studio",
-    "comeback", "spelklar", "skadad", "skada", "rehab",
-    "ärliga samtalet", "talar ut", "berättar om",
+    "comeback", "spelklar", "skadad", "skada", "rehab", "frånvaro",
+    "ärliga samtalet", "talar ut", "berättar om", "sprack",
 ]
 
-# Spärrar som kontrolleras mot hela texten (rubrik + ingress)
 FALSE_POSITIVE_PHRASES = [
     "klar för comeback",
     "spelklar",
@@ -96,6 +109,7 @@ FALSE_POSITIVE_PHRASES = [
     "blev aldrig någon",
     "tackade nej till",
     "i somras",
+    "i våras",
     "tidigare i höstas",
     "valde i stället",
     "valde istället",
@@ -135,15 +149,22 @@ def detect_league_and_team(title, summary):
     title_l = title.lower()
     full_l = f"{title} {summary}".lower()
 
-    # 1. Prioritera lag som faktiskt nämns i rubriken
-    title_teams = [t for t in SHL_TEAMS + HA_TEAMS if re.search(rf"\b{re.escape(t.lower())}\b", title_l)]
+    title_teams = [
+        t for t in SHL_TEAMS + HA_TEAMS
+        if re.search(rf"\b{re.escape(t.lower())}\b", title_l)
+    ]
     if title_teams:
         matched_teams = title_teams
     else:
-        # 2. Om inget lag står i rubriken: kräv att det inte är ett gammalt avskrivet rykte i brödtexten
-        if any(phrase in full_l for phrase in ["ryktades till", "kopplades ihop med", "i höstas", "i somras"]):
+        if any(
+            phrase in full_l
+            for phrase in ["ryktades till", "kopplades ihop med", "i höstas", "i somras", "i våras"]
+        ):
             return None, "Ej specificerat", []
-        matched_teams = [t for t in SHL_TEAMS + HA_TEAMS if re.search(rf"\b{re.escape(t.lower())}\b", full_l)]
+        matched_teams = [
+            t for t in SHL_TEAMS + HA_TEAMS
+            if re.search(rf"\b{re.escape(t.lower())}\b", full_l)
+        ]
 
     team_str = ", ".join(matched_teams) if matched_teams else "Ej specificerat"
 
@@ -164,8 +185,11 @@ def is_coach_move(title, summary):
     title_l = title.lower()
     full_l = f"{title} {summary}".lower()
     has_role = any(r in full_l for r in COACH_ROLES)
-    has_action = any(a in title_l for a in MOVE_KEYWORDS) or any(
-        a in full_l for a in [
+    has_action = any(
+        a in title_l for a in CONFIRM_SIGNING_KEYWORDS + EXTENSION_KEYWORDS + RUMOR_KEYWORDS + LEAVE_KEYWORDS
+    ) or any(
+        a in full_l
+        for a in [
             "klar för", "ny huvudtränare", "ny tränare", "tar över",
             "entledigad", "entledigas", "sparkad", "sparkas", "tränarbyte",
         ]
@@ -175,20 +199,32 @@ def is_coach_move(title, summary):
 
 def classify_news(title, summary, is_madhawk):
     t = title.lower()
-    if any(w in t for w in ["rykte", "ryktas", "avslöjar", "uppges"]):
+    full_l = f"{title} {summary}".lower()
+    blocked_terms = FALSE_POSITIVE_PHRASES + ["comeback", "spelklar", "skada", "skadad"]
+
+    if any(w in t for w in ["rykte", "ryktas", "avslöjar", "uppges", "uppgifter"]):
         if is_madhawk:
             return "MRMADHAWK", "🦅 MRMADHAWK AVSLÖJAR", "Rykte / Avslöjande", 10181046
         return "RYKTE", "🚨 RYKTE", "Rykte / Avslöjande", 15158332
+
     if is_coach_move(title, summary):
         return "TRANARE", "🧑‍🏫 TRÄNARE", "Tränarbyte / Avtal", 12745742
-    if any(w in t for w in [
-        "lämnar", "bryter", "skilda vägar", "dumpas",
-        "sparkas", "sparkad", "entledigas", "entledigad", "tackar för sig",
-    ]):
+
+    if any(w in t for w in LEAVE_KEYWORDS):
         return "LAMNAR", "👋 LÄMNAR", "Lämnar klubben", 15105570
+
     if any(w in t for w in ["lånas ut", "lånar"]):
         return "LAN", "🔄 LÅN", "Utlåning", 15844367
-    return "KLART", "✅ KLART", "Officiellt / Kontrakt", 3066993
+
+    if any(w in t or w in full_l for w in EXTENSION_KEYWORDS):
+        if not any(bad in full_l for bad in blocked_terms):
+            return "FORLANGNING", "✍️ FÖRLÄNGER", "Förlängning", 3447003
+
+    if any(w in t or w in full_l for w in CONFIRM_SIGNING_KEYWORDS):
+        if not any(bad in full_l for bad in blocked_terms):
+            return "KLART", "✅ KLART", "Officiellt / Kontrakt", 3066993
+
+    return None, None, None, None
 
 
 def is_duplicate_story(title, category, recent_items):
@@ -278,11 +314,19 @@ def check_feeds():
     first_run = len(state["urls"]) == 0
     state_changed = False
 
+    all_move_keywords = (
+        CONFIRM_SIGNING_KEYWORDS
+        + EXTENSION_KEYWORDS
+        + RUMOR_KEYWORDS
+        + LEAVE_KEYWORDS
+        + LOAN_KEYWORDS
+    )
+
     for feed_info in RSS_FEEDS:
         source = feed_info["source"]
         feed = feedparser.parse(feed_info["url"])
 
-        for entry in reversed(feed.entries[:30]):
+        for entry in reversed(feed.entries[:50]):
             title = clean_html(entry.get("title", ""))
             link = entry.get("link", "")
             summary = clean_html(entry.get("summary", ""))
@@ -297,12 +341,16 @@ def check_feeds():
                 continue
 
             league, team_str, matched_teams = detect_league_and_team(title, summary)
-            has_player_move = any(kw in title_lower for kw in MOVE_KEYWORDS)
+            has_player_move = any(kw in title_lower for kw in all_move_keywords)
             has_coach_move = is_coach_move(title, summary)
             is_valid_item = has_player_move or has_coach_move
             madhawk = is_madhawk_article(entry, full_text)
 
             if not ((is_valid_item and league) or (madhawk and is_valid_item)):
+                continue
+
+            category, badge, status_label, color = classify_news(title, summary, madhawk)
+            if not category:
                 continue
 
             url_id = hashlib.md5(link.encode("utf-8")).hexdigest()
@@ -311,8 +359,6 @@ def check_feeds():
 
             state["urls"].add(url_id)
             state_changed = True
-
-            category, badge, status_label, color = classify_news(title, summary, madhawk)
 
             if not first_run:
                 if is_duplicate_story(title, category, state["recent"]):
