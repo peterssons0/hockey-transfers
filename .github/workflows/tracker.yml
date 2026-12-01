@@ -32,7 +32,7 @@ jobs:
       - name: Kör skriptet
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-        run: python ep_transfer_bot.py
+        run: python scraper.py
 
       - name: Spara uppdaterad historikfil (seen_ep_transfers.json)
         run: |
