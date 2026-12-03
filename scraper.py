@@ -2,6 +2,7 @@ import os
 import re
 import html
 import json
+import time
 import hashlib
 import difflib
 import requests
@@ -62,15 +63,16 @@ HA_TEAMS = [
 ]
 
 CANDIDATE_KEYWORDS = [
-    "klar", "värvar", "värvas", "rykte", "ryktas", "lämnar", "bryter", "skilda vägar",
-    "lånas", "lånar", "lån", "förlänger", "förlängde", "nytt kontrakt", "kontrakt",
+    "klar för", "klart:", "värvar", "värvas", "rykte", "ryktas",
+    "lämnar", "bryter", "skilda vägar", "lånas", "lånar", "utlåning",
+    "förlänger", "förlängde", "nytt kontrakt", "skriver kontrakt",
     "bekräftat", "bekräftar", "officiellt", "avslöjar", "uppges", "överens",
     "presenterar", "presenteras", "skriver på", "skrivit på",
     "dumpas", "sparkas", "sparkad", "entledigas", "entledigad",
     "ny klubb", "nyförvärv", "förstärker", "förstärkning", "tillskott",
-    "stannar", "tackar för sig", "ansluter", "flyttar", "återvänder",
-    "tar över", "tränare", "sportchef", "slutförhandlar", "förhandlar",
-    "på väg", "aktuell", "jagas", "intresse", "värvningsjakt",
+    "tackar för sig", "ansluter", "återvänder", "tar över",
+    "ny tränare", "ny sportchef", "slutförhandlar", "förhandlar",
+    "på väg till", "aktuell för", "jagas av", "värvningsjakt",
 ]
 
 HARD_IGNORE_TITLE = [
@@ -166,7 +168,7 @@ def analyze_with_ai(title, summary, is_madhawk):
 Analysera artikeln nedan och avgör om den ska publiceras eller ignoreras.
 
 REGLER FÖR IGNORERA (sätt category = "IGNORERA"):
-- Samlingsartiklar / svep / rundor med flera olika ämnen eller punkter (t.ex. "Sillyrummet", artiklar med " • ").
+- Samlingsartiklar / svep / rundor med flera olika ämnen eller punkter (t.ex. "Sillyrummet").
 - NHL- eller utlandskontrakt där en spelare som redan spelar i NHL/utomlands skriver på för en annan utländsk klubb (t.ex. "Simon Edvinsson skriver på för Seattle Kraken") – även om spelaren har en gammal bakgrund i en svensk klubb.
 - Spelare som REDAN spelar utomlands (t.ex. Schweiz, NHL, AHL) och bara säger att de blir kvar utomlands, nobbar en återkomst eller "stänger dörren" för SHL/HA.
 - Skadeuppdateringar eller comeback efter skada (t.ex. "Klar för comeback", "Spelklar").
@@ -248,16 +250,19 @@ def is_duplicate_story(title, summary, analysis, recent_items):
         old_cat = item.get("category", "")
         old_person = item.get("person", "").lower().strip()
 
+        # 1. Samma person + samma klubb = dubblett oavsett tidning
         if person and len(person) >= 4 and old_person and same_team:
             if person == old_person or person in old_person or old_person in person:
                 return True
 
-        if same_team and old_cat == category and item in recent_items[-15:]:
-            return True
+        # 2. En tidning utelämnar namnet ("går skilda vägar med nyförvärvet") för samma klubb & typ
+        if same_team and old_cat == category and item in recent_items[-10:]:
+            if not person or not old_person:
+                return True
 
         clean_old = re.sub(r"[^a-zåäö0-9 ]", "", f"{item.get('title', '')} {item.get('summary', '')}".lower())
         similarity = difflib.SequenceMatcher(None, clean_new[:180], clean_old[:180]).ratio()
-        if similarity > 0.68 or (same_team and similarity > 0.42):
+        if similarity > 0.68 or (same_team and similarity > 0.45):
             return True
 
     return False
@@ -297,7 +302,7 @@ def clean_summary_text(summary):
 def send_discord_embed(source, title, link, summary, image_url, analysis):
     if not WEBHOOK_URL:
         print("Varning: DISCORD_WEBHOOK_URL saknas!")
-        return
+        return False
 
     badge, status_label, color = CATEGORY_META[analysis["category"]]
     teams = analysis["teams"]
@@ -328,8 +333,18 @@ def send_discord_embed(source, title, link, summary, image_url, analysis):
     if content_str:
         payload["content"] = content_str
 
-    response = requests.post(WEBHOOK_URL, json=payload, timeout=15)
-    response.raise_for_status()
+    try:
+        response = requests.post(WEBHOOK_URL, json=payload, timeout=15)
+        if response.status_code == 429:
+            retry_after = float(response.json().get("retry_after", 2.0))
+            time.sleep(retry_after + 0.5)
+            response = requests.post(WEBHOOK_URL, json=payload, timeout=15)
+        response.raise_for_status()
+        time.sleep(1.2)
+        return True
+    except Exception as exc:
+        print(f"Kunde inte skicka till Discord ({title}): {exc}")
+        return False
 
 
 def check_feeds():
@@ -350,7 +365,7 @@ def check_feeds():
             title_lower = title.lower()
             full_lower = full_text.lower()
 
-            if "•" in title:
+            if title.count("•") >= 2:
                 continue
 
             if any(ig in title_lower for ig in HARD_IGNORE_TITLE):
@@ -361,7 +376,6 @@ def check_feeds():
 
             url_id = hashlib.md5(link.encode("utf-8")).hexdigest()
             if url_id in state["urls"]:
-                print(f"[SKIP SEEN] {title}")
                 continue
 
             if first_run:
@@ -376,27 +390,30 @@ def check_feeds():
             if analysis == "ERROR":
                 continue
 
-            state["urls"].add(url_id)
-            state_changed = True
-
             if not analysis:
                 print(f"[AI IGNORERA] {title}")
+                state["urls"].add(url_id)
+                state_changed = True
                 continue
 
             if is_duplicate_story(title, summary, analysis, state["recent"]):
                 print(f"[SKIP DUBBLETT] {title}")
+                state["urls"].add(url_id)
+                state_changed = True
                 continue
 
             print(f"[SKICKAR] [{analysis['category']}] {title} -> {analysis['teams']}")
             img = get_image_url(entry)
-            send_discord_embed(source, title, link, summary, img, analysis)
-            state["recent"].append({
-                "title": title,
-                "summary": summary[:200],
-                "category": analysis["category"],
-                "teams": analysis["teams"],
-                "person": analysis.get("person", ""),
-            })
+            if send_discord_embed(source, title, link, summary, img, analysis):
+                state["urls"].add(url_id)
+                state["recent"].append({
+                    "title": title,
+                    "summary": summary[:200],
+                    "category": analysis["category"],
+                    "teams": analysis["teams"],
+                    "person": analysis.get("person", ""),
+                })
+                state_changed = True
 
     if first_run:
         print("Första körningen klar! Nuvarande artiklar sparade som baslinje.")
