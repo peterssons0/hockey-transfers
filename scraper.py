@@ -14,6 +14,7 @@ SEEN_FILE = "seen_transfers.json"
 RSS_FEEDS = [
     {"source": "Hockeysverige", "url": "https://hockeysverige.se/feed/"},
     {"source": "Expressen Hockey", "url": "https://feeds.expressen.se/sport/hockey/"},
+    {"source": "Sportbladet Hockey", "url": "https://rss.aftonbladet.se/rss2/small/pages/sections/sportbladet/hockey/"},
 ]
 
 TEAM_ROLES = {
@@ -61,20 +62,22 @@ HA_TEAMS = [
 ]
 
 CANDIDATE_KEYWORDS = [
-    "klar", "värvar", "rykte", "ryktas", "lämnar", "bryter", "skilda vägar",
-    "lånas", "lånar", "lån", "förlänger", "förlängde", "nytt kontrakt",
-    "bekräftat", "bekräftar", "officiellt", "avslöjar", "uppges",
+    "klar", "värvar", "värvas", "rykte", "ryktas", "lämnar", "bryter", "skilda vägar",
+    "lånas", "lånar", "lån", "förlänger", "förlängde", "nytt kontrakt", "kontrakt",
+    "bekräftat", "bekräftar", "officiellt", "avslöjar", "uppges", "överens",
     "presenterar", "presenteras", "skriver på", "skrivit på",
     "dumpas", "sparkas", "sparkad", "entledigas", "entledigad",
-    "ny klubb", "nyförvärv", "stannar", "tackar för sig",
-    "ansluter", "flyttar", "återvänder", "tar över", "tränare", "sportchef",
-    "slutförhandlar",
+    "ny klubb", "nyförvärv", "förstärker", "förstärkning", "tillskott",
+    "stannar", "tackar för sig", "ansluter", "flyttar", "återvänder",
+    "tar över", "tränare", "sportchef", "slutförhandlar", "förhandlar",
+    "på väg", "aktuell", "jagas", "intresse", "värvningsjakt",
 ]
 
 HARD_IGNORE_TITLE = [
     "sänkte", "besegrade", "vann mot", "förlorade", "inför matchen",
     "krönika", "betyg", "avstängd", "anmäls", "podden", "studio",
     "comeback", "spelklar", "rehab", "tre kronor", "jvm", "damkronorna", "sdhl",
+    "speltips", "systemförslag",
 ]
 
 CATEGORY_META = {
@@ -122,6 +125,35 @@ def is_madhawk_article(entry, full_text):
     return any(x in author or x in t for x in ["johan svensson", "madhawk"])
 
 
+def _pick_groq_model(preferred_model: str) -> str:
+    blocked_substrings = ("guard", "whisper", "playai", "tts", "embedding")
+    if not GROQ_API_KEY:
+        return preferred_model
+    try:
+        r = requests.get(
+            "https://api.groq.com/openai/v1/models",
+            headers={"Authorization": f"Bearer {GROQ_API_KEY}"},
+            timeout=10,
+        )
+        if not r.ok:
+            return preferred_model
+        raw_models = [m.get("id", "") for m in r.json().get("data", []) if m.get("id")]
+        chat_models = [
+            m for m in raw_models
+            if not any(b in m.lower() for b in blocked_substrings)
+        ]
+        if not chat_models:
+            return preferred_model
+        if preferred_model in chat_models:
+            return preferred_model
+        for candidate in chat_models:
+            if any(k in candidate.lower() for k in ("120b", "70b", "qwen", "llama")):
+                return candidate
+        return chat_models[0]
+    except Exception:
+        return preferred_model
+
+
 def analyze_with_ai(title, summary, is_madhawk):
     if not GROQ_API_KEY:
         print("Varning: GROQ_API_KEY saknas!")
@@ -147,7 +179,7 @@ REGLER FÖR KLUBB-MATCHNING:
 KATEGORIER (välj exakt en):
 - "KLART": Bekräftat nyförvärv till ett SHL/HA-lag.
 - "FORLANGER": Bekräftad kontraktsförlängning i ett SHL/HA-lag.
-- "RYKTE": Aktuellt transferrykte som rör ett SHL/HA-lag (t.ex. slutförhandlar, jagas av, aktuell för).
+- "RYKTE": Aktuellt transferrykte som rör ett SHL/HA-lag (t.ex. slutförhandlar, jagas av, aktuell för, på väg till).
 - "LAN": Bekräftad utlåning eller inlåning.
 - "LAMNAR": Spelare lämnar eller bryter kontraktet med ett SHL/HA-lag.
 - "TRANARE": Ny tränare/sportchef eller tränare/sportchef som sparkas/lämnar ett SHL/HA-lag.
@@ -160,13 +192,14 @@ Rubrik: {title}
 Ingress: {summary}
 """
 
+    model_name = _pick_groq_model("openai/gpt-oss-120b")
     url = "https://api.groq.com/openai/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {GROQ_API_KEY}",
         "Content-Type": "application/json",
     }
     payload = {
-        "model": "openai/gpt-oss-120b",
+        "model": model_name,
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.0,
         "response_format": {"type": "json_object"},
@@ -291,17 +324,18 @@ def check_feeds():
         feed = feedparser.parse(feed_info["url"])
         print(f"Läser {source}: {len(feed.entries)} artiklar i flödet.")
 
-        for entry in reversed(feed.entries[:40]):
+        for entry in reversed(feed.entries[:50]):
             title = clean_html(entry.get("title", ""))
             link = entry.get("link", "")
             summary = clean_html(entry.get("summary", ""))
             full_text = f"{title} {summary}"
             title_lower = title.lower()
+            full_lower = full_text.lower()
 
             if any(ig in title_lower for ig in HARD_IGNORE_TITLE):
                 continue
 
-            if not any(kw in title_lower for kw in CANDIDATE_KEYWORDS):
+            if not any(kw in full_lower for kw in CANDIDATE_KEYWORDS):
                 continue
 
             url_id = hashlib.md5(link.encode("utf-8")).hexdigest()
