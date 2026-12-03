@@ -77,7 +77,7 @@ HARD_IGNORE_TITLE = [
     "sänkte", "besegrade", "vann mot", "förlorade", "inför matchen",
     "krönika", "betyg", "avstängd", "anmäls", "podden", "studio",
     "comeback", "spelklar", "rehab", "tre kronor", "jvm", "damkronorna", "sdhl",
-    "speltips", "systemförslag",
+    "speltips", "systemförslag", "stänger dörren", "stänger shl-dörren", "ingen återkomst",
 ]
 
 CATEGORY_META = {
@@ -107,7 +107,7 @@ def load_state():
 def save_state(state):
     payload = {
         "urls": list(state["urls"])[-500:],
-        "recent": state["recent"][-40:],
+        "recent": state["recent"][-50:],
     }
     with open(SEEN_FILE, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2, ensure_ascii=False)
@@ -160,11 +160,12 @@ def analyze_with_ai(title, summary, is_madhawk):
         return "ERROR"
 
     all_teams = ", ".join(SHL_TEAMS + HA_TEAMS)
-    prompt = f"""Du är en strikt redaktör för en svensk hockey-Discord som ENDAST bevakar aktuella spelar- och tränarövergångar, förlängningar, avsked, lån och seriösa transferrykten som direkt berör en klubb i SHL eller HockeyAllsvenskan (säsongen 2026/2027).
+    prompt = f"""Du är en strikt redaktör för en svensk hockey-Discord som ENDAST bevakar NYA, aktuella spelar- och tränarövergångar, förlängningar, avsked, lån och seriösa transferrykten som direkt berör en klubb i SHL eller HockeyAllsvenskan (säsongen 2026/2027).
 
 Analysera artikeln nedan och avgör om den ska publiceras eller ignoreras.
 
 REGLER FÖR IGNORERA (sätt category = "IGNORERA"):
+- Spelare som REDAN spelar utomlands (t.ex. Schweiz, NHL, AHL) och bara säger att de blir kvar utomlands, nobbar en återkomst eller "stänger dörren" för SHL/HA (t.ex. "lämnade Timrå inför säsongen ... inga planer på att återvända"). Det är INTE ett nytt avsked.
 - Skadeuppdateringar eller comeback efter skada (t.ex. "Klar för comeback", "Spelklar").
 - Spelare som tidigare spelat i en svensk klubb men nu flyttar mellan utländska klubbar (t.ex. "Tidigare AIK-backen klar för Salzburg").
 - Gamla rykten eller samtal från tidigare säsonger/somras som inte blev av (t.ex. "Därför blev det inte...", "Avslöjar samtalet i somras").
@@ -173,20 +174,20 @@ REGLER FÖR IGNORERA (sätt category = "IGNORERA"):
 
 REGLER FÖR KLUBB-MATCHNING:
 - Välj ENDAST lag ur denna exakta lista: {all_teams}
-- Ta ENDAST med lag som faktiskt värvar, förlänger med, lånar, ryktas värva eller tappar/sparkar personen i fråga.
-- Ta ALDRIG med lag som bara nämns som matchmotståndare (t.ex. "Vinsten mot Malmö") eller som spelarens gamla klubb för flera år sedan.
+- Ta ENDAST med lag som faktiskt värvar, förlänger med, lånar, ryktas värva eller tappar/sparkar personen i fråga JUST NU.
+- Ta ALDRIG med lag som bara nämns som matchmotståndare eller som spelarens gamla klubb från tidigare säsonger.
 
 KATEGORIER (välj exakt en):
 - "KLART": Bekräftat nyförvärv till ett SHL/HA-lag.
 - "FORLANGER": Bekräftad kontraktsförlängning i ett SHL/HA-lag.
 - "RYKTE": Aktuellt transferrykte som rör ett SHL/HA-lag (t.ex. slutförhandlar, jagas av, aktuell för, på väg till).
 - "LAN": Bekräftad utlåning eller inlåning.
-- "LAMNAR": Spelare lämnar eller bryter kontraktet med ett SHL/HA-lag.
+- "LAMNAR": Spelare lämnar eller bryter kontraktet med ett SHL/HA-lag JUST NU.
 - "TRANARE": Ny tränare/sportchef eller tränare/sportchef som sparkas/lämnar ett SHL/HA-lag.
 - "IGNORERA": Allt annat.
 
 Svara ENDAST med giltig JSON i exakt detta format:
-{{"category": "KLART", "league": "SHL", "teams": ["Skellefteå"]}}
+{{"category": "KLART", "league": "SHL", "teams": ["Skellefteå"], "person": "Förnamn Efternamn"}}
 
 Rubrik: {title}
 Ingress: {summary}
@@ -221,27 +222,45 @@ Ingress: {summary}
         if not valid_teams:
             return None
 
+        person = clean_html(parsed.get("person", "")).strip()
         league = "SHL" if any(t in SHL_TEAMS for t in valid_teams) else "HockeyAllsvenskan"
         return {
             "category": cat,
             "league": league,
             "teams": valid_teams,
+            "person": person,
         }
     except Exception as e:
         print(f"Groq-fel vid analys av '{title}': {e}")
         return "ERROR"
 
 
-def is_duplicate_story(title, category, teams, recent_items):
-    clean_new = re.sub(r"[^a-zåäö0-9 ]", "", title.lower())
-    for item in recent_items:
-        if item["category"] != category:
-            continue
-        clean_old = re.sub(r"[^a-zåäö0-9 ]", "", item["title"].lower())
-        similarity = difflib.SequenceMatcher(None, clean_new, clean_old).ratio()
+def is_duplicate_story(title, summary, analysis, recent_items):
+    category = analysis["category"]
+    teams = analysis["teams"]
+    person = analysis.get("person", "").lower().strip()
+    clean_new = re.sub(r"[^a-zåäö0-9 ]", "", f"{title} {summary}".lower())
+
+    for item in recent_items[-25:]:
         same_team = bool(set(teams) & set(item.get("teams", [])))
-        if similarity > 0.72 or (same_team and similarity > 0.45):
+        old_cat = item.get("category", "")
+        old_person = item.get("person", "").lower().strip()
+
+        # Samma person + samma lag i närtid = samma nyhet oavsett tidning/rubrik
+        if person and len(person) >= 4 and old_person and same_team:
+            if person == old_person or person in old_person or old_person in person:
+                return True
+
+        # Samma lag + samma typ av händelse (t.ex. LÄMNAR / KLART / RYKTE) i senaste 15 posterna
+        # fångar upp när en tidning skriver "Björklöven går skilda vägar med nyförvärvet" utan namn
+        if same_team and old_cat == category and item in recent_items[-15:]:
             return True
+
+        clean_old = re.sub(r"[^a-zåäö0-9 ]", "", f"{item.get('title', '')} {item.get('summary', '')}".lower())
+        similarity = difflib.SequenceMatcher(None, clean_new[:180], clean_old[:180]).ratio()
+        if similarity > 0.68 or (same_team and similarity > 0.42):
+            return True
+
     return False
 
 
@@ -362,7 +381,7 @@ def check_feeds():
                 print(f"[AI IGNORERA] {title}")
                 continue
 
-            if is_duplicate_story(title, analysis["category"], analysis["teams"], state["recent"]):
+            if is_duplicate_story(title, summary, analysis, state["recent"]):
                 print(f"[SKIP DUBBLETT] {title}")
                 continue
 
@@ -371,8 +390,10 @@ def check_feeds():
             send_discord_embed(source, title, link, summary, img, analysis)
             state["recent"].append({
                 "title": title,
+                "summary": summary[:200],
                 "category": analysis["category"],
                 "teams": analysis["teams"],
+                "person": analysis.get("person", ""),
             })
 
     if first_run:
