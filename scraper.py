@@ -78,6 +78,7 @@ HARD_IGNORE_TITLE = [
     "krönika", "betyg", "avstängd", "anmäls", "podden", "studio",
     "comeback", "spelklar", "rehab", "tre kronor", "jvm", "damkronorna", "sdhl",
     "speltips", "systemförslag", "stänger dörren", "stänger shl-dörren", "ingen återkomst",
+    "sillyrummet", "silly-svepet", "veckans silly",
 ]
 
 CATEGORY_META = {
@@ -165,22 +166,23 @@ def analyze_with_ai(title, summary, is_madhawk):
 Analysera artikeln nedan och avgör om den ska publiceras eller ignoreras.
 
 REGLER FÖR IGNORERA (sätt category = "IGNORERA"):
-- Spelare som REDAN spelar utomlands (t.ex. Schweiz, NHL, AHL) och bara säger att de blir kvar utomlands, nobbar en återkomst eller "stänger dörren" för SHL/HA (t.ex. "lämnade Timrå inför säsongen ... inga planer på att återvända"). Det är INTE ett nytt avsked.
+- Samlingsartiklar / svep / rundor med flera olika ämnen eller punkter (t.ex. "Sillyrummet", artiklar med " • ").
+- NHL- eller utlandskontrakt där en spelare som redan spelar i NHL/utomlands skriver på för en annan utländsk klubb (t.ex. "Simon Edvinsson skriver på för Seattle Kraken") – även om spelaren har en gammal bakgrund i en svensk klubb.
+- Spelare som REDAN spelar utomlands (t.ex. Schweiz, NHL, AHL) och bara säger att de blir kvar utomlands, nobbar en återkomst eller "stänger dörren" för SHL/HA.
 - Skadeuppdateringar eller comeback efter skada (t.ex. "Klar för comeback", "Spelklar").
-- Spelare som tidigare spelat i en svensk klubb men nu flyttar mellan utländska klubbar (t.ex. "Tidigare AIK-backen klar för Salzburg").
-- Gamla rykten eller samtal från tidigare säsonger/somras som inte blev av (t.ex. "Därför blev det inte...", "Avslöjar samtalet i somras").
-- Efterhandskommentarer, försvarstal eller reaktioner på ett redan känt beslut (t.ex. "Slår tillbaka efter uppgifterna", "Talar ut om avskedet").
+- Gamla rykten eller samtal från tidigare säsonger/somras som inte blev av.
+- Efterhandskommentarer, försvarstal eller reaktioner på ett redan känt beslut.
 - Matchreferat, uttagningar, avstängningar eller rena NHL/AHL-nyheter utan direkt koppling till ett SHL- eller HockeyAllsvenskan-lag.
 
 REGLER FÖR KLUBB-MATCHNING:
 - Välj ENDAST lag ur denna exakta lista: {all_teams}
 - Ta ENDAST med lag som faktiskt värvar, förlänger med, lånar, ryktas värva eller tappar/sparkar personen i fråga JUST NU.
-- Ta ALDRIG med lag som bara nämns som matchmotståndare eller som spelarens gamla klubb från tidigare säsonger.
+- Ta ALDRIG med lag som bara nämns som matchmotståndare eller som spelarens gamla klubb från tidigare år.
 
 KATEGORIER (välj exakt en):
 - "KLART": Bekräftat nyförvärv till ett SHL/HA-lag.
 - "FORLANGER": Bekräftad kontraktsförlängning i ett SHL/HA-lag.
-- "RYKTE": Aktuellt transferrykte som rör ett SHL/HA-lag (t.ex. slutförhandlar, jagas av, aktuell för, på väg till).
+- "RYKTE": Aktuellt transferrykte som rör ett enskilt SHL/HA-lag.
 - "LAN": Bekräftad utlåning eller inlåning.
 - "LAMNAR": Spelare lämnar eller bryter kontraktet med ett SHL/HA-lag JUST NU.
 - "TRANARE": Ny tränare/sportchef eller tränare/sportchef som sparkas/lämnar ett SHL/HA-lag.
@@ -246,13 +248,10 @@ def is_duplicate_story(title, summary, analysis, recent_items):
         old_cat = item.get("category", "")
         old_person = item.get("person", "").lower().strip()
 
-        # Samma person + samma lag i närtid = samma nyhet oavsett tidning/rubrik
         if person and len(person) >= 4 and old_person and same_team:
             if person == old_person or person in old_person or old_person in person:
                 return True
 
-        # Samma lag + samma typ av händelse (t.ex. LÄMNAR / KLART / RYKTE) i senaste 15 posterna
-        # fångar upp när en tidning skriver "Björklöven går skilda vägar med nyförvärvet" utan namn
         if same_team and old_cat == category and item in recent_items[-15:]:
             return True
 
@@ -350,6 +349,9 @@ def check_feeds():
             full_text = f"{title} {summary}"
             title_lower = title.lower()
             full_lower = full_text.lower()
+
+            if "•" in title:
+                continue
 
             if any(ig in title_lower for ig in HARD_IGNORE_TITLE):
                 continue
