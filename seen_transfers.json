@@ -1,16 +1,24 @@
 {
   "urls": [
-    "platshallare",
     "95230e916e8cddd266f36c45dd627e4d",
-    "201c59e1551b378520b1faa24b1d6092",
-    "3d487457779ffd6556f8136df812839e",
     "3ca206ef1b2a9c42835b76022ba8f3c2",
+    "platshallare",
+    "fe1689b1f70d9225154e3340da795d9b",
+    "0d4cfd20a6be0a469f6ef4ebafeca04d",
     "34a2436dd78f83f30b4952398c6e35cf",
-    "1fe303384b74eb6952ff274d42e94d76",
-    "b4f8b5505d25e2c0d0d43a8e2b4af953",
-    "2085c5af8753d3f9946107620e4d511e",
+    "3d487457779ffd6556f8136df812839e",
     "0c10865c31da1ccbd9a0b4bf824a1d7b",
-    "78d0813afe7591162a39f6c265c95ef4"
+    "a9aeaac4bb30cd09409d0a580b591dff",
+    "79843d9ea025b80c5b2218e373a6533c",
+    "7c3d47508af5892a1d176fe4047d94dd",
+    "73e36ec08876304deb097b357b19848d",
+    "2085c5af8753d3f9946107620e4d511e",
+    "201c59e1551b378520b1faa24b1d6092",
+    "c2400b9e1ccecaefe9572f9331f9dd54",
+    "b4f8b5505d25e2c0d0d43a8e2b4af953",
+    "1fe303384b74eb6952ff274d42e94d76",
+    "78d0813afe7591162a39f6c265c95ef4",
+    "f340a243f12336b2a9a08b12cbbd12a4"
   ],
   "recent": [
     {
@@ -59,6 +67,41 @@
     {
       "title": "Maxime Fortier slutförhandlar med Björklöven – återvänder inom kort",
       "category": "MRMADHAWK",
+      "teams": [
+        "Björklöven"
+      ]
+    },
+    {
+      "title": "Stänger SHL-dörren: ”Många faktorer”",
+      "category": "LAMNAR",
+      "teams": [
+        "Timrå"
+      ]
+    },
+    {
+      "title": "Beskedet: Bryter med AIK",
+      "category": "LAMNAR",
+      "teams": [
+        "AIK"
+      ]
+    },
+    {
+      "title": "Anton Lindholm om sitt framtidsval med utgående kontrakt i Schweiz",
+      "category": "MRMADHAWK",
+      "teams": [
+        "Skellefteå"
+      ]
+    },
+    {
+      "title": "George Diaco klar för AIK – tillbaka i hockeyallsvenskan",
+      "category": "KLART",
+      "teams": [
+        "AIK"
+      ]
+    },
+    {
+      "title": "Björklöven går skilda vägar med nyförvärvet",
+      "category": "LAMNAR",
       "teams": [
         "Björklöven"
       ]
