@@ -1,39 +1,43 @@
 {
   "urls": [
-    "0d4cfd20a6be0a469f6ef4ebafeca04d",
-    "aff1ce24befe83aa4a12285a6466d8b4",
-    "f340a243f12336b2a9a08b12cbbd12a4",
-    "95230e916e8cddd266f36c45dd627e4d",
-    "34a2436dd78f83f30b4952398c6e35cf",
     "3ca206ef1b2a9c42835b76022ba8f3c2",
-    "db836478d21940ee990331aa43864da3",
-    "7c3d47508af5892a1d176fe4047d94dd",
-    "79843d9ea025b80c5b2218e373a6533c",
-    "8095e71b49263e47af01b25096b51f66",
-    "fb18f1f84b46e6b4c826b67edf56183e",
-    "1fe303384b74eb6952ff274d42e94d76",
     "201c59e1551b378520b1faa24b1d6092",
-    "07019c9d2aa876882822e9dc3e802346",
-    "c2400b9e1ccecaefe9572f9331f9dd54",
-    "577bb7c7c18c60776c96fe1a8fee358a",
-    "b4f8b5505d25e2c0d0d43a8e2b4af953",
-    "2b60ba641a6c8811b74f407000211052",
-    "fe1689b1f70d9225154e3340da795d9b",
-    "3d487457779ffd6556f8136df812839e",
-    "46ccf72dea0e1564e79945522b8e4a28",
-    "78d0813afe7591162a39f6c265c95ef4",
-    "0c10865c31da1ccbd9a0b4bf824a1d7b",
-    "84983f67e9d33036a4f82d5b2858505b",
-    "2085c5af8753d3f9946107620e4d511e",
-    "a9aeaac4bb30cd09409d0a580b591dff",
-    "444219b5f5d1b90690e8fc5dbe921cac",
+    "79843d9ea025b80c5b2218e373a6533c",
     "73e36ec08876304deb097b357b19848d",
+    "aff1ce24befe83aa4a12285a6466d8b4",
+    "c7a375a9b0f64371c6805dbb35c2a012",
+    "0d4cfd20a6be0a469f6ef4ebafeca04d",
+    "78d0813afe7591162a39f6c265c95ef4",
+    "34a2436dd78f83f30b4952398c6e35cf",
+    "2b60ba641a6c8811b74f407000211052",
     "34c48a8084ed097d47176b96f523c732",
-    "f17e8ca8bece295e33984566fd3ce71b",
-    "d64851766575f196e777ad25a664150f",
+    "fec0dc080c5b73f403fa73c8fbd8c790",
+    "84983f67e9d33036a4f82d5b2858505b",
+    "577bb7c7c18c60776c96fe1a8fee358a",
+    "fb18f1f84b46e6b4c826b67edf56183e",
     "3c98f37b1473810da482eff47a64341e",
+    "91b0f6865bc12c6d39d6abf4031c57c6",
+    "2085c5af8753d3f9946107620e4d511e",
+    "444219b5f5d1b90690e8fc5dbe921cac",
+    "f340a243f12336b2a9a08b12cbbd12a4",
+    "db836478d21940ee990331aa43864da3",
+    "07019c9d2aa876882822e9dc3e802346",
+    "3d487457779ffd6556f8136df812839e",
+    "a9aeaac4bb30cd09409d0a580b591dff",
+    "95230e916e8cddd266f36c45dd627e4d",
+    "1fe303384b74eb6952ff274d42e94d76",
+    "fe1689b1f70d9225154e3340da795d9b",
+    "d64851766575f196e777ad25a664150f",
+    "26ee8adea14b8898cde9b38a4692f35b",
+    "f17e8ca8bece295e33984566fd3ce71b",
     "platshallare",
-    "0acd8bff835624451332b630f87e3d36"
+    "0acd8bff835624451332b630f87e3d36",
+    "8095e71b49263e47af01b25096b51f66",
+    "b4f8b5505d25e2c0d0d43a8e2b4af953",
+    "0c10865c31da1ccbd9a0b4bf824a1d7b",
+    "46ccf72dea0e1564e79945522b8e4a28",
+    "7c3d47508af5892a1d176fe4047d94dd",
+    "c2400b9e1ccecaefe9572f9331f9dd54"
   ],
   "recent": [
     {
@@ -158,6 +162,24 @@
         "Östersund"
       ],
       "person": "Max Isaksson"
+    },
+    {
+      "title": "Uppgifter: Stjärnan klar för förlängning",
+      "summary": "Örebros Max Véronneau har varit öppen med att han vill förlänga sitt kontrakt efter denna säsongen. Enligt uppgifter till Sportbladet är en förlängning redan klar men kommer inte presenteras tills eft",
+      "category": "RYKTE",
+      "teams": [
+        "Örebro"
+      ],
+      "person": "Max Véronneau"
+    },
+    {
+      "title": "Uppgifter: Klar för SHL-spel – kliver in direkt",
+      "summary": "De långt gångna diskussionerna har gett resultat. Enligt Expressen är nu Luleås SM-guldvinnande back, Ludvig Jansson, klar för en återkomst i SHL, via Timrå IK, och det redan nu under 2026/27.",
+      "category": "KLART",
+      "teams": [
+        "Timrå"
+      ],
+      "person": "Ludvig Jansson"
     }
   ]
 }
